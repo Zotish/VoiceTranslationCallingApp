@@ -52,3 +52,11 @@ test('revised speech replaces interim text and closing cancels pending playback'
   stream.close();
   assert.equal(socket.readyState, 3);
 });
+
+test('a multilingual language mismatch cannot be spoken as a Bengali translation', () => {
+  const { stream, result, heard, socket } = setup();
+  result('wrong language', true);
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(heard, []);
+  stream.close();
+});

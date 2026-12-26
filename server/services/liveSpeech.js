@@ -6,6 +6,10 @@ function connect(language, sampleRate) {
     language, encoding: 'linear16', sample_rate: String(sampleRate),
     channels: '1', interim_results: 'true', endpointing: '250', punctuate: 'true'
   });
+  if (language === 'bn') {
+    params.set('language', 'multi');
+    params.set('language_hint', 'bn');
+  }
   const url = 'wss://api.cloudflare.com/client/v4/accounts/' + process.env.CLOUDFLARE_ACCOUNT_ID +
     '/ai/run/@cf/deepgram/nova-3?' + params;
   return new WebSocket(url, {
@@ -29,6 +33,8 @@ function startLiveSpeech(options, dial = connect) {
   let quiet = 0;
   let watchdog;
   let speculative;
+  let interim = '';
+  let predictionTimer;
   let delivery = Promise.resolve();
   let pending = 0;
   let lastFinal = -1;
@@ -42,6 +48,7 @@ function startLiveSpeech(options, dial = connect) {
   function disconnect() {
     clearInterval(heartbeat);
     clearTimeout(watchdog);
+    clearTimeout(predictionTimer);
     if (socket.readyState <= WebSocket.OPEN) socket.close();
   }
 
@@ -76,7 +83,12 @@ function startLiveSpeech(options, dial = connect) {
     return prepareTranslation(text, signal).then(value => ({ value }), error => ({ error }));
   }
 
-  const normalize = text => text.toLowerCase().replace(/[.!?।,]+$/u, '').trim();
+  const normalize = text => text.toLowerCase().replace(/[.!।,]+$/u, '').trim();
+  function predict() {
+    if (!interim || speculative || signal.aborted || fallback || pending >= 3) return;
+    if (language === 'bn' && !/[\u0980-\u09ff]/.test(interim)) return;
+    speculative = { key: normalize(interim), task: prepare(interim) };
+  }
   socket.on('message', raw => {
     if (signal.aborted || fallback) return;
     let packet;
@@ -86,8 +98,11 @@ function startLiveSpeech(options, dial = connect) {
     if (!text || packet.type !== 'Results') return;
     if (!packet.is_final) {
       // Speculate once, and only speak a result confirmed by the final transcript.
-      if (!speculative && text.length >= 10 && quiet >= bytesPerSecond * 0.1) {
-        speculative = { key: normalize(text), task: prepare(text) };
+      if (!speculative && text.length >= 10 && text !== interim) {
+        interim = text;
+        clearTimeout(predictionTimer);
+        if (quiet >= bytesPerSecond * 0.1) predict();
+        else predictionTimer = setTimeout(predict, 300);
       }
       return;
     }
@@ -96,6 +111,10 @@ function startLiveSpeech(options, dial = connect) {
       if (end <= lastFinal) return;
       lastFinal = end;
     }
+    // A multilingual stream may misidentify Bengali. Reprocess the buffered audio.
+    if (language === 'bn' && !/[\u0980-\u09ff]/.test(text)) return switchToBatch('language mismatch');
+    clearTimeout(predictionTimer);
+    interim = '';
     clearTimeout(watchdog);
     buffer = [];
     sent = 0;
@@ -145,6 +164,7 @@ function startLiveSpeech(options, dial = connect) {
         return;
       } else {
         quiet += frame.length;
+        if (quiet >= bytesPerSecond * 0.1) predict();
       }
       for (const part of [...lead, frame]) {
         buffer.push(part);
