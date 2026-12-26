@@ -41,12 +41,21 @@ function Captions({ captions }) {
                 {' \u00b7 '}{languageName(caption.translated ? caption.target : caption.source)}
               </small>
               <p dir="auto" lang={caption.translated ? caption.target : caption.source}>{caption.text}</p>
+              {caption.device && <GoogleTranslation />}
               {!caption.yours && !caption.translated && caption.source !== caption.target && <small>Translation unavailable</small>}
             </li>
           ))}
         </ol>
       ) : <p className="caption-empty">Waiting for speech...</p>}
     </section>
+  );
+}
+
+function GoogleTranslation() {
+  return (
+    <a href="https://translate.google.com/" target="_blank" rel="noreferrer">
+      <img className="translation-credit" src="/google-translation.png" alt="Powered by Google Translate" />
+    </a>
   );
 }
 
@@ -72,6 +81,7 @@ export default function Call() {
   const ended = call.phase === 'ended';
   const connected = call.phase === 'connected';
   const sharing = call.captionStatus === 'on' || call.captionStatus === 'starting';
+  const device = call.local || (call.deviceAvailable && !sharing);
 
   const live = call.startedAt && !ended;
   const { peer } = call;
@@ -90,19 +100,31 @@ export default function Call() {
             <CallTimer startedAt={call.startedAt} />
           </div>
           <Wave />
-          {call.captionsEnabled ? (
+          {call.captionsEnabled || device ? (
             <section className="sheet form-stack">
               <button className={'button ' + (sharing ? '' : 'primary')} aria-pressed={sharing}
-                disabled={!connected && !sharing} onClick={toggleTranslation}>
+                disabled={!sharing && (!connected || (device && call.muted))} onClick={() => toggleTranslation(device)}>
                 <Icon name="globe" />
-                {call.captionStatus === 'starting' ? 'Cancel translation setup' : sharing ? 'Stop translating my voice' : 'Translate my voice'}
+                {call.captionStatus === 'starting' ? 'Cancel translation setup' : sharing ? 'Stop translating my voice' :
+                  device ? 'Translate on this phone' : 'Translate my voice'}
               </button>
-              <small role="status">{call.captionStatus === 'starting' ? 'Starting voice translation...' : call.voicePlaying ? 'Playing translation' : sharing
+              <small role="status">{call.captionStatus === 'starting' ? call.progress || 'Starting voice translation...' : call.voicePlaying ? 'Playing translation' : sharing
                 ? 'Your voice is being translated for the other person.'
                 : 'Each person enables translation for their own microphone.'}</small>
-              <small>{call.captionProvider === 'cloudflare'
-                ? 'Translation sends your speech and text to Cloudflare.'
-                : 'Translation sends audio to Deepgram and text to Google Cloud.'}</small>
+              {device && <>
+                <small>{sharing ? 'On-device translation · Direct delivery' :
+                  'Requires offline speech support. First use may download a language model over mobile data.'}</small>
+                <GoogleTranslation />
+                {sharing && Number.isFinite(call.playbackMs) && (
+                  <small>Last speech to playback confirmation · ~{call.playbackMs} ms</small>
+                )}
+                {!sharing && call.captionsEnabled && <button disabled={!connected} onClick={() => toggleTranslation(false)}>
+                  Use cloud translation
+                </button>}
+              </>}
+              {call.captionsEnabled && !(device && sharing) && <small>{call.captionProvider === 'cloudflare'
+                ? 'Cloud translation sends your speech and text to Cloudflare.'
+                : 'Cloud translation sends audio to Deepgram and text to Google Cloud.'}</small>}
             </section>
           ) : <small>Voice translation is unavailable on this server. Original audio is on.</small>}
           {call.captionMessage && <p className="notice error" role="status">{call.captionMessage}</p>}
@@ -142,7 +164,7 @@ export default function Call() {
               <button className="control" aria-pressed={call.muted} onClick={toggleMute}>
                 <b><Icon name={call.muted ? 'micOff' : 'mic'} /></b>{call.muted ? 'Unmute' : 'Mute'}
               </button>
-              {call.captionsEnabled && (
+              {(call.captionsEnabled || device || captions.length > 0) && (
                 <button className="control" aria-pressed={Boolean(call.showCaptions)} onClick={toggleCaptions}>
                   <b><Icon name="captions" /></b>{call.showCaptions ? 'Hide captions' : 'Captions'}
                 </button>

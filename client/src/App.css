@@ -90,6 +90,7 @@ h2 + ul { margin-top: 10px; }
   box-shadow: 0 0 0 12px color-mix(in srgb, var(--key) 6%, transparent), 0 0 0 25px color-mix(in srgb, var(--key) 3%, transparent);
 }
 .wave { display: grid; place-items: center; color: var(--key); }
+.translation-credit { display: block; width: 176px; height: auto; background: white; border-radius: 3px; }
 .portrait .wave { margin-top: 14px; }
 .controls { justify-content: center; gap: 4px; }
 .control { flex: 1; flex-direction: column; font-size: 12px; color: var(--ink); }

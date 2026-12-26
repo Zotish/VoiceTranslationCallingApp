@@ -80,7 +80,7 @@ export function speechEncoder(send) {
   };
 }
 
-export function createCaptionCapture(stream, onFrame) {
+export function createCaptionCapture(stream, onFrame, { continuous = false } = {}) {
   const Audio = window.AudioContext || window.webkitAudioContext;
   if (!Audio) throw new Error('This browser cannot share live captions.');
   const track = stream?.getAudioTracks()[0];
@@ -119,7 +119,9 @@ export function createCaptionCapture(stream, onFrame) {
       else onFrame(data);
     });
     processor.port.onmessage = ({ data }) => {
-      if (track.enabled && !closed) forward(data);
+      if (!track.enabled || closed) return;
+      if (continuous) onFrame(data);
+      else forward(data);
     };
     source.connect(processor);
     // The worklet emits silence to keep the graph active without monitoring the mic.

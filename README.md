@@ -1,6 +1,18 @@
 # VoiceTranslate
 
-VoiceTranslate is a one-to-one web calling app. WebRTC carries the original microphone audio. Each participant can share live captions translated into the other participant's preferred language.
+VoiceTranslate supports one-to-one voice calls and optional spoken translations. WebRTC carries the original microphone audio. The Android on-device mode uses Google Translate through [ML Kit](https://developers.google.com/ml-kit/language/translation) for Bangla and English. See [Cloud Translation](https://cloud.google.com/translate) for Google's translation services.
+
+## Android on-device mode
+
+Use version 1.4.0 or later on both endpoints. The speaker needs Android 13 or later, a compatible on-device speech service, the offline speech pack for their language and microphone access. The listener needs a system TTS voice in the target language. Android prioritizes installed offline voices. Calls still need connectivity for signaling and WebRTC.
+
+Choose different profile languages, connect a call and press **Translate on this phone**. Each speaker controls their own microphone. First use can download the required translation model using mobile data. Wait for the on-device confirmation before speaking. The app sends translated text directly to the other device. **Use cloud translation** opts into server processing separately.
+
+The timing estimate measures from the last detected voiced frame to receipt of a playback-start acknowledgment on the same device clock. It includes the return network trip. Noise and overlapping speech can distort this estimate. Test both directions on two physical phones after model installation.
+
+### Build a signed update
+
+Install Gradle 8.11.1, JDK 17, Android platform 35 and build tools 35.0.0. Set JAVA_HOME and ANDROID_HOME. Set VT_KEYSTORE and VT_PASSWORD_FILE to the existing signing files outside the checkout. Run npm ci --prefix client and then VT_PUBLISH=1 sh android/build.sh from the repository root. Each release needs a higher versionCode and new versionName in android/build.gradle. The script checks the 32 MiB updater limit.
 
 ## Run locally
 
@@ -56,5 +68,5 @@ Original voice calls can run without the caption provider keys. Existing voice-c
 
 1. Register or sign in from two separate browser sessions. Add the second user by email and confirm their online status.
 2. Accept a call. Verify the original audio both ways, mute and unmute, then end the call and check that both accounts see one history entry.
-3. Enable captions on both devices. Speak Bangla and English in turn, then check the translated captions on each screen.
+3. Enable translation on both devices. Speak Bangla and English in turn, then enable captions and check both screens.
 4. Repeat on Android and iOS with devices on separate networks. Test a Wi-Fi to mobile-data handoff. In staging, set `TURN_RELAY_ONLY=true` and repeat to verify that the relay works.

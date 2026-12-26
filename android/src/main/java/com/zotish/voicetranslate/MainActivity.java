@@ -19,7 +19,9 @@ public final class MainActivity extends Activity {
     private PermissionRequest pending;
     private TextToSpeech speech;
     private boolean ready;
+    private String preparedLanguage;
     private AppUpdates updates;
+    private DeviceSpeech deviceSpeech;
 
     private void result(String id, boolean success) {
         if (id == null || !id.matches("[0-9]+")) return;
@@ -33,16 +35,28 @@ public final class MainActivity extends Activity {
     private void initializeSpeech() {
         speech = new TextToSpeech(this, status -> ready = status == TextToSpeech.SUCCESS);
         speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            @Override public void onStart(String id) {}
+            @Override public void onStart(String id) {
+                if (id == null || !id.matches("[0-9]+")) return;
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) browser.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('vt-speech-start',{detail:" + id + "}))", null);
+                });
+            }
             @Override public void onDone(String id) { result(id, true); }
             @Override public void onError(String id) { result(id, false); }
         });
         browser.addJavascriptInterface(new Object() {
+            @JavascriptInterface public void prepare(String language) {
+                runOnUiThread(() -> {
+                    if (ready && !isDestroyed() && language != null && language.matches("[a-z]{2}(-[A-Z]{2})?"))
+                        selectLanguage(language);
+                });
+            }
             @JavascriptInterface public void play(String id, String language, String text) {
                 runOnUiThread(() -> {
                     if (isDestroyed() || !ready || text == null || text.length() > 4000 ||
                             language == null || !language.matches("[a-z]{2}(-[A-Z]{2})?") ||
-                            speech.setLanguage(Locale.forLanguageTag(language)) < 0 ||
+                            !selectLanguage(language) ||
                             speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
                         result(id, false);
                     }
@@ -52,6 +66,27 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> { if (!isDestroyed()) speech.stop(); });
             }
         }, "VoiceOutput");
+    }
+
+    private boolean selectLanguage(String language) {
+        if (language.equals(preparedLanguage)) return true;
+        preparedLanguage = null;
+        Locale locale = Locale.forLanguageTag(language);
+        if (speech.setLanguage(locale) < 0) return false;
+        java.util.Set<android.speech.tts.Voice> voices = speech.getVoices();
+        android.speech.tts.Voice localVoice = null;
+        if (voices != null) {
+            for (android.speech.tts.Voice voice : voices) {
+                if (voice.isNetworkConnectionRequired() ||
+                        !locale.getLanguage().equals(voice.getLocale().getLanguage()) ||
+                        voice.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue;
+                localVoice = voice;
+                if (locale.equals(voice.getLocale())) break;
+            }
+        }
+        if (localVoice != null) speech.setVoice(localVoice);
+        preparedLanguage = language;
+        return true;
     }
 
     private boolean local(Uri uri) {
@@ -126,6 +161,11 @@ public final class MainActivity extends Activity {
             }
         });
         initializeSpeech();
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            deviceSpeech = new DeviceSpeech(this, browser);
+            browser.addJavascriptInterface(deviceSpeech, "DeviceSpeech");
+        }
         browser.loadUrl("https://" + HOST + "/");
     }
 
@@ -161,6 +201,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         updates.close();
+        if (deviceSpeech != null) deviceSpeech.destroy();
         if (pending != null) pending.deny();
         speech.stop();
         speech.shutdown();

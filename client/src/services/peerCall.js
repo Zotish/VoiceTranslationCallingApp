@@ -1,4 +1,5 @@
 import { getCallConfig } from './api';
+import { bindTranslations } from './localSpeech';
 
 export async function requestSignal(socket, event, payload) {
   if (!socket?.connected) throw new Error('Check your connection and try again.');
@@ -12,7 +13,7 @@ export async function requestSignal(socket, event, payload) {
   return result;
 }
 
-export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer, onFailure }) {
+export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer, onFailure, onChannel, onTranslation, onTiming }) {
   let pc;
   let stream;
   let closed = false;
@@ -26,6 +27,16 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
   let signalTimer;
   let reconnectBy = 0;
   let makingOffer = false;
+  let translations;
+  const label = 'vt-translations-v1';
+
+  function attach(channel) {
+    if (closed || translations || channel.label !== label) {
+      channel.close();
+      return;
+    }
+    translations = bindTranslations(channel, onChannel, onTranslation, onTiming);
+  }
 
   const connected = () => pc?.connectionState === 'connected';
 
@@ -95,6 +106,8 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     if (!audioTrack) throw new Error('No microphone is available.');
     audioTrack.onended = () => onFailure('Your microphone was disconnected.');
     pc.addTrack(audioTrack, stream);
+    if (outgoing) attach(pc.createDataChannel(label, { ordered: true }));
+    pc.ondatachannel = event => attach(event.channel);
     pc.ontrack = event => onTrack(event.streams[0] || new MediaStream([event.track]));
     pc.onconnectionstatechange = linkStateChanged;
     pc.onicecandidate = ({ candidate }) => {
@@ -166,6 +179,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     outgoing,
     get stream() { return stream; },
     get closed() { return closed; },
+    sendTranslation: (text, source, target, lastSpeech) => translations?.send(text, source, target, lastSpeech) ?? false,
     async start(to) {
       const config = await prepare();
       if (!config) return null;
@@ -243,6 +257,8 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       window.clearTimeout(signalTimer);
       window.clearTimeout(restartTimer);
       if (pc) {
+        translations?.close();
+        pc.ondatachannel = null;
         pc.onicecandidate = null;
         pc.onconnectionstatechange = null;
         pc.ontrack = null;

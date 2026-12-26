@@ -1,6 +1,11 @@
 const locales = { bn: 'bn-BD', en: 'en-US', zh: 'zh-CN', hi: 'hi-IN', pt: 'pt-BR' };
 let nextId = 0;
 
+export function prepareVoice(language) {
+  window.VoiceOutput?.prepare?.(locales[language] || language);
+  window.speechSynthesis?.getVoices();
+}
+
 // Each call owns its queue. A late callback must never advance a different call.
 export function voiceOutput(onPlaying, onError) {
   const native = window.VoiceOutput;
@@ -26,6 +31,10 @@ export function voiceOutput(onPlaying, onError) {
     finish(detail.id, detail.ok);
   }
 
+  function nativeStart({ detail }) {
+    if (!closed && active?.id === detail) active.onStart?.();
+  }
+
   function cancel() {
     if (native) native.stop();
     else synth?.cancel();
@@ -33,7 +42,7 @@ export function voiceOutput(onPlaying, onError) {
 
   function playNext() {
     if (closed || active || !queue.length) return;
-    const { text, target } = queue.shift();
+    const { text, target, onStart } = queue.shift();
     const lang = locales[target] || target;
     const id = ++nextId;
     const timeout = () => {
@@ -42,7 +51,7 @@ export function voiceOutput(onPlaying, onError) {
       finish(id, false);
     };
     const duration = Math.max(20000, text.length * 200);
-    active = { id, timer: setTimeout(timeout, duration) };
+    active = { id, onStart, timer: setTimeout(timeout, duration) };
     onPlaying(true);
     try {
       if (native) {
@@ -59,6 +68,7 @@ export function voiceOutput(onPlaying, onError) {
       active.utterance = utterance;
       utterance.onstart = () => {
         if (active?.id !== id) return;
+        onStart?.();
         clearTimeout(active.timer);
         active.timer = setTimeout(timeout, duration);
       };
@@ -70,7 +80,10 @@ export function voiceOutput(onPlaying, onError) {
     }
   }
 
-  if (native) window.addEventListener('vt-speech', nativeResult);
+  if (native) {
+    window.addEventListener('vt-speech', nativeResult);
+    window.addEventListener('vt-speech-start', nativeStart);
+  }
   else synth?.getVoices();
   return {
     enqueue(message) {
@@ -81,6 +94,7 @@ export function voiceOutput(onPlaying, onError) {
     close() {
       closed = true;
       window.removeEventListener('vt-speech', nativeResult);
+      window.removeEventListener('vt-speech-start', nativeStart);
       queue.length = 0;
       if (active) {
         clearTimeout(active.timer);

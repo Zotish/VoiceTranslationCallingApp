@@ -1,7 +1,7 @@
 {
   "name": "VoiceTranslate",
   "short_name": "VoiceTranslate",
-  "description": "Voice calls with live translated captions.",
+  "description": "Voice calls and live captions with optional on-device translation powered by Google Translate.",
   "icons": [{ "src": "mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }],
   "start_url": "/",
   "display": "standalone",
