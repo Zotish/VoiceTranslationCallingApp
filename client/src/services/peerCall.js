@@ -1,6 +1,35 @@
 import { getCallConfig } from './api';
 import { bindTranslations } from './localSpeech';
 
+// Recognition reads the microphone. WebRTC only sees a separately gated copy.
+export function routeMicrophone(pc, microphone) {
+  const outbound = microphone.clone();
+  let translating = false;
+  function sync() {
+    outbound.enabled = microphone.enabled && !translating;
+  }
+  sync();
+  try {
+    pc.addTrack(outbound, new MediaStream([outbound]));
+  } catch (error) {
+    outbound.stop();
+    throw error;
+  }
+  return {
+    setMuted(muted) {
+      microphone.enabled = !muted;
+      sync();
+    },
+    setTranslationOnly(enabled) {
+      translating = enabled;
+      sync();
+    },
+    close() {
+      outbound.stop();
+    }
+  };
+}
+
 export async function requestSignal(socket, event, payload) {
   if (!socket?.connected) throw new Error('Check your connection and try again.');
   let result;
@@ -16,6 +45,7 @@ export async function requestSignal(socket, event, payload) {
 export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer, onFailure, onChannel, onTranslation, onTiming }) {
   let pc;
   let stream;
+  let audioRoute;
   let closed = false;
   let established = false;
   let generation = 0;
@@ -105,7 +135,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     const audioTrack = stream.getAudioTracks()[0];
     if (!audioTrack) throw new Error('No microphone is available.');
     audioTrack.onended = () => onFailure('Your microphone was disconnected.');
-    pc.addTrack(audioTrack, stream);
+    audioRoute = routeMicrophone(pc, audioTrack);
     if (outgoing) attach(pc.createDataChannel(label, { ordered: true }));
     pc.ondatachannel = event => attach(event.channel);
     pc.ontrack = event => onTrack(event.streams[0] || new MediaStream([event.track]));
@@ -178,6 +208,8 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     id,
     outgoing,
     get stream() { return stream; },
+    setMuted: muted => audioRoute.setMuted(muted),
+    setTranslationOnly: enabled => audioRoute.setTranslationOnly(enabled),
     get closed() { return closed; },
     sendTranslation: (text, source, target, lastSpeech) => translations?.send(text, source, target, lastSpeech) ?? false,
     async start(to) {
@@ -254,6 +286,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     close() {
       if (closed) return;
       closed = true;
+      audioRoute?.close();
       window.clearTimeout(signalTimer);
       window.clearTimeout(restartTimer);
       if (pc) {

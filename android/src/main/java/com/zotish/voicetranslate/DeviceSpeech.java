@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.content.Intent;
 import android.media.AudioFormat;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.speech.RecognitionListener;
+import android.speech.ModelDownloadListener;
 import android.speech.RecognitionSupport;
 import android.speech.RecognitionSupportCallback;
 import android.speech.RecognizerIntent;
@@ -107,6 +109,11 @@ final class DeviceSpeech {
         Task<String> prediction;
         int restarts;
         boolean ready;
+        boolean requestedDownload;
+        boolean preparingTranslator;
+        boolean segmented = true;
+        int idleRestarts;
+        final Runnable checkAgain = this::checkLanguage;
         final Runnable timeout = () -> fail("Offline setup timed out. Check the language packs and try again.");
 
         Session(String id, String from, String to) {
@@ -133,16 +140,11 @@ final class DeviceSpeech {
             close();
         }
 
-        Intent intent() {
+        Intent languageIntent() {
             return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         }
 
         String match(java.util.List<String> languages) {
@@ -160,33 +162,101 @@ final class DeviceSpeech {
             tag = from.equals("bn") ? "bn-BD" : "en-US";
             try {
                 recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(activity);
-                recognizer.checkRecognitionSupport(intent(), activity.getMainExecutor(), new RecognitionSupportCallback() {
-                    @Override public void onError(int code) {
-                        fail("This phone cannot verify offline speech support. Try cloud translation.");
-                    }
-                    @Override public void onSupportResult(RecognitionSupport support) {
-                        if (!current()) return;
-                        String installed = match(support.getInstalledOnDeviceLanguages());
-                        if (installed == null) {
-                            String supported = match(support.getSupportedOnDeviceLanguages());
-                            if (supported != null) {
-                                tag = supported;
-                                try { recognizer.triggerModelDownload(intent()); }
-                                catch (RuntimeException ignored) {}
-                            }
-                            fail("Install the offline speech pack for your language in Android settings, then retry.");
-                            return;
-                        }
-                        tag = installed;
-                        prepareTranslator();
-                    }
-                });
+                checkLanguage();
             } catch (RuntimeException e) {
                 fail("Offline recognition is unavailable on this phone.");
             }
         }
 
+        String languageName() { return from.equals("bn") ? "Bangla" : "English"; }
+
+        void checkLanguage() {
+            if (!current() || preparingTranslator) return;
+            try {
+                recognizer.checkRecognitionSupport(languageIntent(), activity.getMainExecutor(), new RecognitionSupportCallback() {
+                    @Override public void onError(int code) {
+                        if (!current() || preparingTranslator) return;
+                        // Some on-device engines can listen but cannot enumerate packs.
+                        if (code == SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT) prepareTranslator();
+                        else fail("Could not check offline " + languageName() + " (" + code + "). Retry or use cloud translation.");
+                    }
+                    @Override public void onSupportResult(RecognitionSupport support) {
+                        if (!current() || preparingTranslator) return;
+                        String installed = match(support.getInstalledOnDeviceLanguages());
+                        if (installed != null) {
+                            tag = installed;
+                            prepareTranslator();
+                        } else if (requestedDownload || match(support.getPendingOnDeviceLanguages()) != null) {
+                            waitForPack();
+                        } else {
+                            String available = match(support.getSupportedOnDeviceLanguages());
+                            if (available != null) {
+                                tag = available;
+                                downloadPack();
+                            } else if (from.equals("bn") && tag.equals("bn-BD")) {
+                                tag = "bn-IN";
+                                checkLanguage();
+                            } else {
+                                fail("This Android speech service does not offer offline " + languageName()
+                                    + ". Choose cloud translation or update your speech service.");
+                            }
+                        }
+                    }
+                });
+            } catch (RuntimeException e) {
+                fail("Could not check offline " + languageName() + ". Try cloud translation.");
+            }
+        }
+
+        void waitForPack() {
+            if (!current() || preparingTranslator) return;
+            emit("status", "Waiting for Android to install offline " + languageName() + "…", "");
+            main.removeCallbacks(checkAgain);
+            main.postDelayed(checkAgain, 3000);
+        }
+
+        void downloadPack() {
+            requestedDownload = true;
+            emit("status", "Requesting offline " + languageName() + " from Android…", "");
+            try {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    recognizer.triggerModelDownload(languageIntent(), activity.getMainExecutor(), new ModelDownloadListener() {
+                        @Override public void onProgress(int percent) {
+                            if (!preparingTranslator) emit("status", "Downloading offline " + languageName() + " · " + percent + "%", "");
+                        }
+                        @Override public void onSuccess() { prepareTranslator(); }
+                        @Override public void onScheduled() { waitForPack(); }
+                        @Override public void onError(int code) {
+                            if (!current() || preparingTranslator) return;
+                            if (code == SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS) {
+                                requestWithoutListener();
+                            } else {
+                                fail("Android could not install offline " + languageName() + " (" + code
+                                    + "). Check your connection or use cloud translation.");
+                            }
+                        }
+                    });
+                } else requestWithoutListener();
+            } catch (RuntimeException e) {
+                requestWithoutListener();
+            }
+        }
+
+        void requestWithoutListener() {
+            try {
+                recognizer.triggerModelDownload(languageIntent());
+                waitForPack();
+            } catch (RuntimeException e) {
+                fail("Android could not start the " + languageName() + " download. Try cloud translation.");
+            }
+        }
+
         void prepareTranslator() {
+            if (!current() || preparingTranslator) return;
+            preparingTranslator = true;
+            main.removeCallbacks(checkAgain);
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, 90000);
             emit("status", "Preparing offline translation model…", "");
             try {
                 translator = Translation.getClient(new TranslatorOptions.Builder()
@@ -210,7 +280,14 @@ final class DeviceSpeech {
                 input = pipe[0];
                 sink = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]);
                 recognizer.setRecognitionListener(new Listener());
-                recognizer.startListening(intent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, input));
+                Intent request = languageIntent()
+                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, input);
+                if (segmented) request.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
+                recognizer.startListening(request);
                 if (!ready) {
                     ready = true;
                     main.removeCallbacks(timeout);
@@ -231,6 +308,7 @@ final class DeviceSpeech {
 
         final class Listener implements RecognitionListener {
             boolean ended;
+            boolean receivedSegment;
             String text(Bundle results) {
                 ArrayList<String> list = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 return list == null || list.isEmpty() || list.get(0) == null ? "" : list.get(0).trim();
@@ -250,6 +328,8 @@ final class DeviceSpeech {
                 String value = text(data);
                 if (value.isEmpty()) return;
                 restarts = 0;
+                idleRestarts = 0;
+                receivedSegment = true;
                 if (deliveries.size() >= 4 || value.length() > 1000) {
                     fail("Speech is arriving faster than this phone can translate.");
                     return;
@@ -270,18 +350,34 @@ final class DeviceSpeech {
                 if (deliveries.size() == 1) deliveries.peek().run();
             }
 
-            void restart() {
+            void restart(boolean idle) {
                 if (!current() || ended) return;
                 ended = true;
                 releasePipe();
-                if (++restarts > 3) fail("Offline speech stopped. Check your language pack.");
-                else main.postDelayed(Session.this::listen, 120);
+                hypothesis = null;
+                prediction = null;
+                if (!idle && ++restarts > 3) fail("Offline speech stopped. Retry or use cloud translation.");
+                else main.postDelayed(Session.this::listen, idle ? Math.min(1000, 150 * ++idleRestarts) : 250);
             }
-            @Override public void onEndOfSegmentedSession() { restart(); }
-            @Override public void onResults(Bundle data) { onSegmentResults(data); restart(); }
+            @Override public void onEndOfSegmentedSession() { restart(false); }
+            @Override public void onResults(Bundle data) {
+                if (!receivedSegment) onSegmentResults(data);
+                restart(false);
+            }
             @Override public void onError(int error) {
                 if (ended || !current()) return;
-                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) restart();
+                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) restart(true);
+                else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) restart(false);
+                else if (error == SpeechRecognizer.ERROR_CLIENT && segmented) {
+                    segmented = false;
+                    restart(false);
+                }
+                else if (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                    fail("Offline " + languageName() + " is not installed. Retry the download or use cloud translation.");
+                }
+                else if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED) {
+                    fail("Offline " + languageName() + " is unsupported on this phone. Try cloud translation.");
+                }
                 else fail("Offline recognition failed (" + error + "). Try cloud translation.");
             }
             @Override public void onReadyForSpeech(Bundle data) {}
@@ -294,6 +390,7 @@ final class DeviceSpeech {
 
         void close() {
             if (active == this) active = null;
+            main.removeCallbacks(checkAgain);
             main.removeCallbacks(timeout);
             releasePipe();
             writer.shutdownNow();

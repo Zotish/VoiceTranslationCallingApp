@@ -10,7 +10,7 @@ export function startDeviceSpeech({ stream, source, target, onReady, onStatus, o
   let ready = false;
   let capture;
   let lastSpeech = null;
-  const timeout = setTimeout(() => fail('Offline setup timed out. Try again.'), 95000);
+  const timeout = setTimeout(() => fail('Offline setup timed out. Try again.'), 185000);
 
   function close() {
     if (closed) return;

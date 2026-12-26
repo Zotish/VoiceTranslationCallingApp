@@ -60,7 +60,7 @@ function GoogleTranslation() {
 }
 
 export default function Call() {
-  const { call, remoteStream, captions, startCall, endCall, toggleMute, toggleCaptions, toggleTranslation, retryVoice } = useCall();
+  const { call, remoteStream, captions, startCall, endCall, toggleMute, toggleCaptions, toggleTranslation, useOriginalVoice, retryVoice } = useCall();
   const player = useRef(null);
   const [needsPlayback, setNeedsPlayback] = useState(false);
 
@@ -100,17 +100,17 @@ export default function Call() {
             <CallTimer startedAt={call.startedAt} />
           </div>
           <Wave />
-          {call.captionsEnabled || device ? (
+          {call.captionsEnabled || device || call.translationOnly ? (
             <section className="sheet form-stack">
-              <button className={'button ' + (sharing ? '' : 'primary')} aria-pressed={sharing}
-                disabled={!sharing && (!connected || (device && call.muted))} onClick={() => toggleTranslation(device)}>
-                <Icon name="globe" />
-                {call.captionStatus === 'starting' ? 'Cancel translation setup' : sharing ? 'Stop translating my voice' :
-                  device ? 'Translate on this phone' : 'Translate my voice'}
-              </button>
-              <small role="status">{call.captionStatus === 'starting' ? call.progress || 'Starting voice translation...' : call.voicePlaying ? 'Playing translation' : sharing
-                ? 'Your voice is being translated for the other person.'
-                : 'Each person enables translation for their own microphone.'}</small>
+              {!sharing && (device || call.captionsEnabled) && (
+                <button className="button primary" disabled={!connected || call.muted} onClick={() => toggleTranslation(device)}>
+                  <Icon name="globe" />{device ? 'Translate on this phone' : 'Translate my voice'}
+                </button>
+              )}
+              <small role="status">{call.captionStatus === 'starting' ? call.progress || 'Starting voice translation...' :
+                call.muted ? 'Microphone muted' : call.translationOnly
+                  ? sharing ? 'Only translated speech is sent.' : 'Your original voice is still off.'
+                  : sharing ? 'Same language. Original voice and captions are on.' : 'Original voice is on.'}</small>
               {device && <>
                 <small>{sharing ? 'On-device translation · Direct delivery' :
                   'Requires offline speech support. First use may download a language model over mobile data.'}</small>
@@ -118,13 +118,18 @@ export default function Call() {
                 {sharing && Number.isFinite(call.playbackMs) && (
                   <small>Last speech to playback confirmation · ~{call.playbackMs} ms</small>
                 )}
-                {!sharing && call.captionsEnabled && <button disabled={!connected} onClick={() => toggleTranslation(false)}>
+                {!sharing && call.captionsEnabled && <button disabled={!connected || call.muted} onClick={() => toggleTranslation(false)}>
                   Use cloud translation
                 </button>}
               </>}
-              {call.captionsEnabled && !(device && sharing) && <small>{call.captionProvider === 'cloudflare'
+              {call.captionsEnabled && !sharing && <small>{call.captionProvider === 'cloudflare'
                 ? 'Cloud translation sends your speech and text to Cloudflare.'
                 : 'Cloud translation sends audio to Deepgram and text to Google Cloud.'}</small>}
+              {(sharing || call.translationOnly) && (
+                <button className="button" onClick={useOriginalVoice}>
+                  {call.translationOnly ? 'Use original voice' : 'Stop sharing captions'}
+                </button>
+              )}
             </section>
           ) : <small>Voice translation is unavailable on this server. Original audio is on.</small>}
           {call.captionMessage && <p className="notice error" role="status">{call.captionMessage}</p>}

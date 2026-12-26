@@ -100,6 +100,27 @@ test('setup never advertises active translation before the server acknowledges i
   expect(screen.queryByText('Stop translating my voice')).toBeNull();
 });
 
+test('offline failure keeps original voice off with explicit recovery options', () => {
+  const useOriginalVoice = vi.fn();
+  const toggleTranslation = vi.fn();
+  useCall.mockReturnValue({
+    call: {
+      peer: { name: 'Rasel', language: 'en' }, phase: 'connected', startedAt: Date.now(),
+      captionsEnabled: true, deviceAvailable: true, captionStatus: 'off', translationOnly: true,
+      captionMessage: 'Offline speech unavailable.'
+    },
+    captions: [], useOriginalVoice, toggleTranslation
+  });
+  render(<MemoryRouter><Call /></MemoryRouter>);
+  expect(screen.getByText('Your original voice is still off.')).toBeTruthy();
+  expect(toggleTranslation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Use cloud translation'));
+  expect(toggleTranslation).toHaveBeenCalledWith(false);
+  expect(useOriginalVoice).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Use original voice'));
+  expect(useOriginalVoice).toHaveBeenCalledOnce();
+});
+
 test('Android reads only remote translations, in order, and stops on hangup', () => {
   const native = { play: vi.fn(), stop: vi.fn() };
   vi.stubGlobal('VoiceOutput', native);

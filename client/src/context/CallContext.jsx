@@ -69,7 +69,7 @@ export function CallProvider({ children }) {
       updateView(peer.id, { voiceError: '', canRetry: false });
       session.output.enqueue(caption);
     } else if (!caption.yours && caption.source !== caption.target) {
-      updateView(peer.id, { voiceError: 'Translation unavailable. Listening to the original voice.', canRetry: false });
+      updateView(peer.id, { voiceError: 'Could not translate that phrase. Ask the speaker to repeat it.', canRetry: false });
       session.lastTranslation = null;
     }
     const sequence = ++session.sequence;
@@ -102,7 +102,7 @@ export function CallProvider({ children }) {
     setView({
       id, peer, phase: 'preparing', startedAt: null, muted: false,
       captionsEnabled: false, captionStatus: 'off', captionMessage: '',
-      showCaptions: false, voicePlaying: false, voiceError: ''
+      showCaptions: false, voicePlaying: false, voiceError: '', translationOnly: false
     });
     if (!socket?.connected) {
       updateView(id, { phase: 'ended', message: 'The call service is reconnecting. Try again in a moment.' });
@@ -175,7 +175,7 @@ export function CallProvider({ children }) {
     const session = current.current;
     const track = session?.peerCall.stream?.getAudioTracks()[0];
     if (!track) return;
-    track.enabled = !track.enabled;
+    session.peerCall.setMuted(track.enabled);
     if (!track.enabled && session.local) {
       stopCaptions(session);
       session.restartLocal = true;
@@ -279,11 +279,24 @@ export function CallProvider({ children }) {
 
   function toggleTranslation(device = false) {
     const session = current.current;
-    if (!session) return;
+    if (!session || session.capture || session.resumeTranslation || !view?.startedAt) return;
+    if (device === true ? !session.channelReady || !view.deviceAvailable || view.muted : !view.captionsEnabled) return;
+    // Keep this gate closed through model downloads, retries, mute and errors.
+    const translationOnly = user.language !== session.peer.language;
+    session.peerCall.setTranslationOnly(translationOnly);
+    updateView(session.peerCall.id, { translationOnly, playbackMs: null });
     session.restartLocal = false;
-    if (session.capture || session.resumeTranslation) stopCaptions(session);
-    else if (device === true) translateOnDevice();
-    else if (view?.captionsEnabled) startTranslation(session);
+    if (device === true) translateOnDevice();
+    else startTranslation(session);
+  }
+
+  function useOriginalVoice() {
+    const session = current.current;
+    if (!session || !view?.startedAt) return;
+    session.restartLocal = false;
+    stopCaptions(session);
+    session.peerCall.setTranslationOnly(false);
+    updateView(session.peerCall.id, { translationOnly: false, playbackMs: null });
   }
 
   useEffect(() => {
@@ -317,7 +330,9 @@ export function CallProvider({ children }) {
       'caption-text': dispatch((peer, caption, session) => receive(session, caption)),
       'caption-use-pcm': dispatch((peer, data, session) => session.capture?.usePcm()),
       'caption-warning': dispatch((peer, { message }) => updateView(peer.id, { captionMessage: message })),
-      'caption-error': dispatch((peer, { message }, session) => stopCaptions(session, message)),
+      'caption-error': dispatch((peer, { message }, session) => {
+        if (!session.local) stopCaptions(session, message);
+      }),
       disconnect: () => {
         setIncoming(null);
         const session = current.current;
@@ -363,6 +378,7 @@ export function CallProvider({ children }) {
       endCall: () => finish('Call ended.'),
       toggleMute,
       toggleTranslation,
+      useOriginalVoice,
       retryVoice,
       toggleCaptions
     }}>
