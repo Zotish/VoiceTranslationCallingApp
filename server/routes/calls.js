@@ -7,6 +7,7 @@ const router = express.Router();
 
 router.get('/config', authMiddleware, (req, res) => {
   res.json({
+    opus: true,
     rtc: req.app.locals.freeMvp ? { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } : getIceConfig(req.user.id),
     captionsEnabled: req.app.locals.captionsEnabled,
     captionProvider: req.app.locals.freeMvp ? 'cloudflare' : 'deepgram'

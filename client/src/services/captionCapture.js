@@ -114,7 +114,10 @@ export function createCaptionCapture(stream, onFrame) {
       channelCount: 1,
       channelCountMode: 'explicit'
     });
-    const forward = gateSilence(data => codec ? codec.write(data) : onFrame(data));
+    const forward = gateSilence(data => {
+      if (codec) codec.write(data);
+      else onFrame(data);
+    });
     processor.port.onmessage = ({ data }) => {
       if (track.enabled && !closed) forward(data);
     };

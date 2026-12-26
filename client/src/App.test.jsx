@@ -87,6 +87,19 @@ test('voice translation works independently of caption visibility', async () => 
   expect(toggleCaptions).toHaveBeenCalledTimes(1);
 });
 
+test('setup never advertises active translation before the server acknowledges it', () => {
+  useCall.mockReturnValue({
+    call: {
+      peer: { name: 'Rasel', language: 'en' }, phase: 'connected', startedAt: Date.now(),
+      captionsEnabled: true, captionStatus: 'starting'
+    },
+    captions: []
+  });
+  render(<MemoryRouter><Call /></MemoryRouter>);
+  expect(screen.getByText('Starting voice translation...')).toBeTruthy();
+  expect(screen.queryByText('Stop translating my voice')).toBeNull();
+});
+
 test('Android reads only remote translations, in order, and stops on hangup', () => {
   const native = { play: vi.fn(), stop: vi.fn() };
   vi.stubGlobal('VoiceOutput', native);

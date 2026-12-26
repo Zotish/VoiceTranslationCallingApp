@@ -108,6 +108,7 @@ export function CallProvider({ children }) {
     const preparation = outgoing ? peerCall.start(peer.userId) : peerCall.accept(offer);
     preparation.then(config => {
       if (config && current.current === session) {
+        session.opus = config.opus;
         updateView(id, { captionsEnabled: config.captionsEnabled, captionProvider: config.captionProvider });
       }
     }).catch(error => {
@@ -158,19 +159,35 @@ export function CallProvider({ children }) {
     }
     let capture;
     try {
-      capture = createCaptionCapture(peerCall.stream, (frame, opus) => {
-        if (session.sharing && connection.connected && connection.io.engine.writeBuffer.length < 100) {
+      // Allow up to two seconds of initial speech while the server acknowledges capture.
+      const initial = [];
+      const send = (frame, opus) => {
+        if (connection.connected && connection.io.engine.writeBuffer.length < 100) {
           connection.emit(opus ? 'caption-opus' : 'caption-audio', id, frame);
+        }
+      };
+      capture = createCaptionCapture(peerCall.stream, (frame, opus) => {
+        if (session.capture !== capture || !connection.connected) return;
+        if (session.sharing) send(frame, opus);
+        else {
+          if (initial.length === 50) initial.shift();
+          initial.push({ frame, opus });
         }
       });
       session.capture = capture;
       updateView(id, { captionStatus: 'starting', captionMessage: '' });
       const sampleRate = await capture.ready;
       if (session.capture !== capture) return;
+      if (sampleRate === 16000 && session.opus) capture.enableOpus();
       const response = await requestSignal(connection, 'caption-start', { id, sampleRate });
       if (session.capture !== capture) return;
       if (response.opus) capture.enableOpus();
+      else capture.usePcm();
       session.sharing = true;
+      for (const { frame, opus } of initial) {
+        if (!opus || response.opus) send(frame, opus);
+      }
+      initial.length = 0;
       updateView(id, { captionStatus: 'on', captionMessage: '' });
     } catch (error) {
       if (current.current === session && capture && session.capture === capture) {

@@ -95,9 +95,9 @@ export default function Call() {
               <button className={'button ' + (sharing ? '' : 'primary')} aria-pressed={sharing}
                 disabled={!connected && !sharing} onClick={toggleTranslation}>
                 <Icon name="globe" />
-                {sharing ? 'Stop translating my voice' : 'Translate my voice'}
+                {call.captionStatus === 'starting' ? 'Cancel translation setup' : sharing ? 'Stop translating my voice' : 'Translate my voice'}
               </button>
-              <small role="status">{call.voicePlaying ? 'Playing translation' : sharing
+              <small role="status">{call.captionStatus === 'starting' ? 'Starting voice translation...' : call.voicePlaying ? 'Playing translation' : sharing
                 ? 'Your voice is being translated for the other person.'
                 : 'Each person enables translation for their own microphone.'}</small>
               <small>{call.captionProvider === 'cloudflare'
