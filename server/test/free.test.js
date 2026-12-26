@@ -65,8 +65,9 @@ test('a gap in packet delivery and a short pause both preserve the phrase', asyn
   send(18, 10);
   send(7, 0);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(request.mock.callCount(), 1);
-  const body = JSON.parse(request.mock.calls[0].arguments[1].body);
+  assert.equal(request.mock.callCount(), 2);
+  assert.ok(request.mock.calls[0].arguments[1].signal.aborted);
+  const body = JSON.parse(request.mock.calls[1].arguments[1].body);
   // The first short pause after sustained speech ends the phrase.
   assert.equal(Buffer.from(body.audio, 'base64').length, 44 + 49 * 3200);
   stream.close();

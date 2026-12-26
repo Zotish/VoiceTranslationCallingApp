@@ -12,7 +12,7 @@ function setup() {
   socket.send = data => frames.push(data);
   socket.close = () => { socket.readyState = 3; };
   const stream = startLiveSpeech({
-    language: 'bn', sampleRate: 16000, onError: assert.fail, onWarning: assert.fail,
+    language: 'en', sampleRate: 16000, onError: assert.fail, onWarning: assert.fail,
     prepareTranslation: async text => { translated.push(text); return { text }; },
     onText: (text, signal, result) => heard.push(result.text)
   }, () => socket);
@@ -53,10 +53,7 @@ test('revised speech replaces interim text and closing cancels pending playback'
   assert.equal(socket.readyState, 3);
 });
 
-test('a multilingual language mismatch cannot be spoken as a Bengali translation', () => {
-  const { stream, result, heard, socket } = setup();
-  result('wrong language', true);
-  assert.equal(socket.readyState, 3);
-  assert.deepEqual(heard, []);
+test('Bengali skips the unsupported streaming model entirely', () => {
+  const stream = startLiveSpeech({ language: 'bn', sampleRate: 16000 }, assert.fail);
   stream.close();
 });

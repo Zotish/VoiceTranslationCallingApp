@@ -90,19 +90,44 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
   let timer;
   let pending = 0;
   let delivery = Promise.resolve();
+  let preview;
+  let attemptedPreview = false;
 
   function close() {
     clearTimeout(timer);
     controller.abort();
+    preview?.controller.abort();
     chunks = [];
     lead.length = 0;
   }
 
-  function flush() {
-    clearTimeout(timer);
+  function samples() {
     // Keep only 100ms of trailing silence after detecting a pause.
     const trim = Math.max(0, silence - Math.floor(sampleRate / 10) * 2);
-    const phrase = voiced >= sampleRate * 0.3 ? Buffer.concat(chunks, bytes - trim) : null;
+    return Buffer.concat(chunks, bytes - trim);
+  }
+
+  function recognize(phrase, requestSignal) {
+    const started = performance.now();
+    return infer('openai/whisper-large-v3-turbo', {
+      audio: wav(phrase, sampleRate), language, task: 'transcribe',
+      ...(language === 'bn' ? { initial_prompt: 'বাংলাদেশের কথ্য বাংলা ভাষায় ফোনে কথোপকথন।' } : {})
+    }, requestSignal, 5000, 2).then(async result => {
+      const recognized = performance.now();
+      const text = result.text?.trim();
+      if (!text || requestSignal.aborted) return {};
+      const prepared = await prepareTranslation?.(text.slice(0, 1000), requestSignal);
+      console.info('Voice timing (ms)', Math.round(recognized - started), Math.round(performance.now() - recognized));
+      return { text, prepared };
+    }).catch(error => ({ error }));
+  }
+
+  function flush() {
+    clearTimeout(timer);
+    const phrase = voiced >= sampleRate * 0.3 ? samples() : null;
+    const early = preview;
+    preview = null;
+    attemptedPreview = false;
     chunks = [];
     bytes = voiced = silence = 0;
     if (!phrase || signal.aborted) return;
@@ -111,19 +136,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       return;
     }
     pending++;
-    // Overlap recognition and translation. Only the final delivery waits for earlier speech.
-    const started = performance.now();
-    const recognition = infer('openai/whisper-large-v3-turbo', {
-      audio: wav(phrase, sampleRate), language, task: 'transcribe',
-      ...(language === 'bn' ? { initial_prompt: 'বাংলাদেশের কথ্য বাংলা ভাষায় ফোনে কথোপকথন।' } : {})
-    }, signal, 5000, 2).then(async result => {
-      const recognized = performance.now();
-      const text = result.text?.trim();
-      if (!text || signal.aborted) return {};
-      const prepared = await prepareTranslation?.(text.slice(0, 1000), signal);
-      console.info('Voice timing (ms)', Math.round(recognized - started), Math.round(performance.now() - recognized));
-      return { text, prepared };
-    }).catch(error => ({ error }));
+    const recognition = early?.task ?? recognize(phrase, signal);
     delivery = delivery.then(async () => {
       const { text, prepared, error } = await recognition;
       if (error) throw error;
@@ -148,6 +161,9 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       let energy = 0;
       for (let i = 0; i < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
       if (energy > 180 ** 2 * frame.length / 2) {
+        // A mid-sentence pause ended. Discard the partial result without speaking it.
+        preview?.controller.abort();
+        preview = null;
         for (const part of lead) {
           chunks.push(part);
           bytes += part.length;
@@ -168,7 +184,16 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       const pause = silence >= bytesPerSecond * (language === 'bn' ? 0.55 : 0.35);
       const shortPause = bytes >= bytesPerSecond * 3.5 && silence >= bytesPerSecond * 0.2;
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
-      else timer = setTimeout(flush, 2000);
+      else {
+        // Start one request during the confirmation window, keeping the full pause guard.
+        if (language === 'bn' && !attemptedPreview && pending < 3 &&
+            silence >= 0.18 * bytesPerSecond && voiced >= 0.8 * bytesPerSecond) {
+          attemptedPreview = true;
+          const early = new AbortController();
+          preview = { controller: early, task: recognize(samples(), AbortSignal.any([signal, early.signal])) };
+        }
+        timer = setTimeout(flush, 2000);
+      }
     }
   };
 }

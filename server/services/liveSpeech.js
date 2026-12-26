@@ -6,10 +6,6 @@ function connect(language, sampleRate) {
     language, encoding: 'linear16', sample_rate: String(sampleRate),
     channels: '1', interim_results: 'true', endpointing: '250', punctuate: 'true'
   });
-  if (language === 'bn') {
-    params.set('language', 'multi');
-    params.set('language_hint', 'bn');
-  }
   const url = 'wss://api.cloudflare.com/client/v4/accounts/' + process.env.CLOUDFLARE_ACCOUNT_ID +
     '/ai/run/@cf/deepgram/nova-3?' + params;
   return new WebSocket(url, {
@@ -21,7 +17,8 @@ function connect(language, sampleRate) {
 
 function startLiveSpeech(options, dial = connect) {
   const { language, sampleRate, onText, onError, onWarning, prepareTranslation } = options;
-  if (!['bn', 'en'].includes(language) || process.env.STREAM_SPEECH === 'false') return openStream(options);
+  // The hosted streaming model misidentifies Bengali. Use language-pinned Whisper there.
+  if (language !== 'en' || process.env.STREAM_SPEECH === 'false') return openStream(options);
   const controller = new AbortController();
   const { signal } = controller;
   const socket = dial(language, sampleRate);
@@ -86,7 +83,6 @@ function startLiveSpeech(options, dial = connect) {
   const normalize = text => text.toLowerCase().replace(/[.!।,]+$/u, '').trim();
   function predict() {
     if (!interim || speculative || signal.aborted || fallback || pending >= 3) return;
-    if (language === 'bn' && !/[\u0980-\u09ff]/.test(interim)) return;
     speculative = { key: normalize(interim), task: prepare(interim) };
   }
   socket.on('message', raw => {
@@ -102,7 +98,7 @@ function startLiveSpeech(options, dial = connect) {
         interim = text;
         clearTimeout(predictionTimer);
         if (quiet >= bytesPerSecond * 0.1) predict();
-        else predictionTimer = setTimeout(predict, 300);
+        else predictionTimer = setTimeout(predict, 220);
       }
       return;
     }
@@ -111,8 +107,6 @@ function startLiveSpeech(options, dial = connect) {
       if (end <= lastFinal) return;
       lastFinal = end;
     }
-    // A multilingual stream may misidentify Bengali. Reprocess the buffered audio.
-    if (language === 'bn' && !/[\u0980-\u09ff]/.test(text)) return switchToBatch('language mismatch');
     clearTimeout(predictionTimer);
     interim = '';
     clearTimeout(watchdog);
