@@ -1,0 +1,257 @@
+import { getCallConfig } from './api';
+
+export async function requestSignal(socket, event, payload) {
+  if (!socket?.connected) throw new Error('Check your connection and try again.');
+  let result;
+  try {
+    result = await socket.timeout(7000).emitWithAck(event, payload);
+  } catch {
+    throw new Error('The call service did not respond.');
+  }
+  if (!result?.ok) throw new Error(result?.error || 'The call could not continue.');
+  return result;
+}
+
+export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer, onFailure }) {
+  let pc;
+  let stream;
+  let closed = false;
+  let established = false;
+  let generation = 0;
+  let remoteGeneration = -1;
+  let iceReady = false;
+  let localCandidates = [];
+  let remoteCandidates = [];
+  let restartTimer;
+  let signalTimer;
+  let reconnectBy = 0;
+  let makingOffer = false;
+
+  const connected = () => pc?.connectionState === 'connected';
+
+  function emitIce(candidate) {
+    if (socket.connected) socket.emit('call-ice', { id, generation, candidate });
+  }
+
+  function enableIce() {
+    iceReady = true;
+    localCandidates.forEach(emitIce);
+    localCandidates = [];
+  }
+
+  async function installRemote(description, revision) {
+    await pc.setRemoteDescription(description);
+    remoteGeneration = revision;
+    const pending = remoteCandidates.filter(entry => entry.generation === revision);
+    remoteCandidates = remoteCandidates.filter(entry => entry.generation > revision);
+    for (const { candidate } of pending) {
+      if (closed) break;
+      await pc.addIceCandidate(candidate).catch(() => {});
+    }
+  }
+
+  function linkStateChanged() {
+    if (closed || !established) return;
+    if (connected()) {
+      reconnectBy = 0;
+      window.clearTimeout(restartTimer);
+      restartTimer = null;
+      if (socket.connected) socket.emit('call-connected', { id });
+      onState('connected');
+    } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+      onState('reconnecting');
+      scheduleRecovery(pc.connectionState === 'failed' ? 0 : 2500);
+    }
+  }
+
+  async function prepare() {
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+      throw new Error('Open this app over HTTPS in a browser that supports voice calls.');
+    }
+
+    const microphone = navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false
+    }).then(media => {
+      if (closed) media.getTracks().forEach(track => track.stop());
+      else stream = media;
+    });
+    let permissionTimer;
+    const permissionDeadline = new Promise((resolve, reject) => {
+      permissionTimer = window.setTimeout(() => {
+        reject(new Error('Microphone access timed out. Check your browser permissions and try again.'));
+      }, 25000);
+    });
+    let config;
+    try {
+      [, config] = await Promise.all([Promise.race([microphone, permissionDeadline]), getCallConfig()]);
+    } finally {
+      window.clearTimeout(permissionTimer);
+    }
+    if (closed) return null;
+
+    pc = new RTCPeerConnection(config.rtc);
+    const audioTrack = stream.getAudioTracks()[0];
+    if (!audioTrack) throw new Error('No microphone is available.');
+    audioTrack.onended = () => onFailure('Your microphone was disconnected.');
+    pc.addTrack(audioTrack, stream);
+    pc.ontrack = event => onTrack(event.streams[0] || new MediaStream([event.track]));
+    pc.onconnectionstatechange = linkStateChanged;
+    pc.onicecandidate = ({ candidate }) => {
+      if (!candidate || closed) return;
+      const ufrag = candidate.usernameFragment;
+      if (ufrag && !pc.localDescription?.sdp.split(/\r?\n/).includes('a=ice-ufrag:' + ufrag)) return;
+      const packet = candidate.toJSON();
+      if (iceReady) emitIce(packet);
+      else if (localCandidates.length < 64) localCandidates.push(packet);
+    };
+    return config;
+  }
+
+  async function sendRestartOffer() {
+    if (closed || !outgoing || !socket.connected || makingOffer || pc?.signalingState !== 'stable') return;
+    makingOffer = true;
+    try {
+      const { rtc } = await getCallConfig();
+      if (closed || !socket.connected || pc.signalingState !== 'stable') return;
+      pc.setConfiguration(rtc);
+      const revision = generation + 1;
+      iceReady = false;
+      localCandidates = [];
+      generation = revision;
+      await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+      if (closed) return;
+      await requestSignal(socket, 'call-reoffer', { id, generation: revision, offer: pc.localDescription });
+      if (!closed) enableIce();
+    } catch (error) {
+      if (!closed && pc.signalingState === 'stable') {
+        // A failed config fetch can be retried by the recovery timer.
+        return;
+      }
+      if (!closed && socket.connected) onFailure(error.message);
+    } finally {
+      makingOffer = false;
+    }
+  }
+
+  function scheduleRecovery(delay) {
+    if (closed || restartTimer) return;
+    if (!reconnectBy) reconnectBy = Date.now() + 24000;
+    restartTimer = window.setTimeout(async () => {
+      restartTimer = null;
+      if (closed || connected()) return;
+      if (Date.now() >= reconnectBy) {
+        onFailure('The audio connection could not recover.');
+        return;
+      }
+      if (socket.connected) {
+        if (outgoing) await sendRestartOffer();
+        else socket.emit('call-recover', { id });
+      }
+      if (!connected()) scheduleRecovery(4800);
+    }, delay);
+  }
+
+  function beginMedia() {
+    established = true;
+    if (connected()) linkStateChanged();
+    else {
+      onState('connecting');
+      scheduleRecovery(7000);
+    }
+  }
+
+  return {
+    id,
+    outgoing,
+    get stream() { return stream; },
+    get closed() { return closed; },
+    async start(to) {
+      const config = await prepare();
+      if (!config) return null;
+      await pc.setLocalDescription(await pc.createOffer());
+      if (closed) return null;
+      const result = await requestSignal(socket, 'call-start', { id, to, offer: pc.localDescription });
+      if (closed) return null;
+      enableIce();
+      onPeer(result.peer);
+      if (!established) onState('ringing');
+      return config;
+    },
+    async accept(offer) {
+      const config = await prepare();
+      if (!config) return null;
+      await installRemote(offer, 0);
+      if (closed) return null;
+      await pc.setLocalDescription(await pc.createAnswer());
+      if (closed) return null;
+      await requestSignal(socket, 'call-accept', { id, answer: pc.localDescription });
+      if (closed) return null;
+      enableIce();
+      beginMedia();
+      return config;
+    },
+    async receiveAnswer(answer) {
+      if (closed || !outgoing || established || pc?.signalingState !== 'have-local-offer') return;
+      await installRemote(answer, 0);
+      if (!closed) beginMedia();
+    },
+    async receiveIce(packet) {
+      if (closed || packet.generation < remoteGeneration || !packet.candidate) return;
+      if (!pc?.remoteDescription || packet.generation > remoteGeneration) {
+        if (remoteCandidates.length < 128) remoteCandidates.push(packet);
+        return;
+      }
+      await pc.addIceCandidate(packet.candidate).catch(() => {});
+    },
+    restart: sendRestartOffer,
+    async receiveRestart({ generation: revision, offer }) {
+      if (closed || outgoing || !established || revision <= generation) return;
+      const { rtc } = await getCallConfig();
+      if (closed) return;
+      pc.setConfiguration(rtc);
+      generation = revision;
+      iceReady = false;
+      localCandidates = [];
+      await installRemote(offer, generation);
+      if (closed) return;
+      await pc.setLocalDescription(await pc.createAnswer());
+      if (closed) return;
+      await requestSignal(socket, 'call-reanswer', { id, generation, answer: pc.localDescription });
+      if (!closed) enableIce();
+    },
+    async receiveRestartAnswer({ generation: revision, answer }) {
+      if (closed || !outgoing || generation !== revision || pc?.signalingState !== 'have-local-offer') return;
+      await installRemote(answer, revision);
+    },
+    signalingLost() {
+      if (closed) return;
+      window.clearTimeout(signalTimer);
+      signalTimer = window.setTimeout(() => onFailure('The connection to the call service was lost.'), 17000);
+    },
+    async signalingRestored() {
+      if (closed || !established && !iceReady) return;
+      window.clearTimeout(signalTimer);
+      await requestSignal(socket, 'call-status', { id });
+      if (closed) return;
+      if (connected()) linkStateChanged();
+      else if (established) scheduleRecovery(0);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      window.clearTimeout(signalTimer);
+      window.clearTimeout(restartTimer);
+      if (pc) {
+        pc.onicecandidate = null;
+        pc.onconnectionstatechange = null;
+        pc.ontrack = null;
+        pc.close();
+      }
+      stream?.getTracks().forEach(track => {
+        track.onended = null;
+        track.stop();
+      });
+    }
+  };
+}

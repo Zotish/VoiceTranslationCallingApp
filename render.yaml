@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: voicetranslate
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --prefix client --include=dev && REACT_APP_BACKEND_URL="" npm run build --prefix client && npm ci --prefix server --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_WEB
+        value: "true"
+      - key: ANDROID_CLIENT
+        value: "true"
+      - key: FREE_MVP
+        value: "true"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false

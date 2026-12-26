@@ -2,6 +2,12 @@ const jwt = require('jsonwebtoken');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_change_in_production';
 
+function verifyToken(token) {
+  const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+  if (typeof decoded.id !== 'string' || !/^[\da-f]{24}$/i.test(decoded.id)) throw new Error('Invalid account');
+  return decoded;
+}
+
 /**
  * JWT authentication middleware.
  * Extracts the token from the Authorization header (Bearer <token>),
@@ -17,7 +23,7 @@ function authMiddleware(req, res, next) {
   const token = authHeader.split(' ')[1];
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifyToken(token);
     req.user = decoded;
     next();
   } catch (err) {
@@ -26,3 +32,4 @@ function authMiddleware(req, res, next) {
 }
 
 module.exports = authMiddleware;
+module.exports.verifyToken = verifyToken;

@@ -1,10 +1,61 @@
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+@import '@fontsource-variable/dm-sans';
+
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#172b25, #ebf6f2);
+  --soft: light-dark(#50675e, #b3c8c0);
+  --bg: light-dark(#fafcf9, #14231e);
+  --paper: light-dark(#fff, #20322b);
+  --key: light-dark(#126550, #9ae1c2);
+  --on: light-dark(#fff, #0c3024);
+  --tint: color-mix(in srgb, var(--key) 10%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 13%, var(--bg));
+  --red: light-dark(#bc3944, #ff9ca2);
+  --gutter: clamp(16px, 6vw, 22px);
+  font: 15px/1.4 'DM Sans Variable', system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  background: #0a0e17;
-  color: #f0f4f8;
 }
+* { box-sizing: border-box; }
+body, h1, h2, p, ul, ol { margin: 0; }
+ul, ol { list-style: none; padding: 0; }
+h1, .portrait h2 { font-size: 32px; letter-spacing: -1.6px; line-height: 1.14; }
+h2 { font-size: 16px; letter-spacing: -.35px; }
+small { display: block; font-size: 13px; font-weight: 400; color: var(--soft); }
+svg { flex: none; }
+a { color: var(--key); font-weight: 600; text-decoration: none; }
+button, .action {
+  background: transparent;
+  border: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--key);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:active, a:active { opacity: .72; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+:focus-visible { outline: 3px solid var(--key); outline-offset: 2px; }
+label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+input, select {
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--paper);
+  padding: 0 13px;
+  border-radius: 15px;
+}
+input::placeholder, input:read-only:not([type=search]) { color: var(--soft); }

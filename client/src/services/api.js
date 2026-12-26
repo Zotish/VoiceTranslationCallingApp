@@ -1,97 +1,43 @@
 import axios from 'axios';
 
-let resolvedBackendUrl = process.env.REACT_APP_BACKEND_URL || null;
-let backendResolutionPromise = null;
+export const androidClient = window.location.origin === 'https://appassets.androidplatform.net';
 
-function withTimeout(url, timeoutMs = 1500) {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
-  return fetch(url, {
-    method: 'GET',
-    signal: controller.signal
-  }).finally(() => {
-    window.clearTimeout(timer);
-  });
+export function getBackendUrl() {
+  const configured = import.meta.env.REACT_APP_BACKEND_URL?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (androidClient) return localStorage.getItem('serverOrigin');
+  const { hostname, origin } = window.location;
+  return hostname === 'localhost' || hostname === '127.0.0.1'
+    ? 'http://' + hostname + ':5000'
+    : origin;
 }
 
-async function probeBackend(baseUrl) {
-  try {
-    const response = await withTimeout(`${baseUrl}/api/health`);
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
+const api = axios.create({ timeout: 90000 });
 
-async function detectBackendUrl() {
-  if (resolvedBackendUrl) return resolvedBackendUrl;
-  if (backendResolutionPromise) return backendResolutionPromise;
-
-  backendResolutionPromise = (async () => {
-    const { protocol, hostname, origin } = window.location;
-    const localHosts = hostname === 'localhost' || hostname === '127.0.0.1';
-    const candidates = [
-      origin,
-      `${protocol}//${hostname}:5001`,
-      `${protocol}//${hostname}:5000`,
-      ...(localHosts ? [] : [`${protocol}//localhost:5001`, `${protocol}//localhost:5000`])
-    ].filter(Boolean);
-
-    for (const candidate of [...new Set(candidates)]) {
-      if (await probeBackend(candidate)) {
-        resolvedBackendUrl = candidate;
-        return candidate;
-      }
-    }
-
-    resolvedBackendUrl = `${protocol}//${hostname}:5001`;
-    return resolvedBackendUrl;
-  })();
-
-  const result = await backendResolutionPromise;
-  backendResolutionPromise = null;
-  return result;
-}
-
-export async function getBackendUrl() {
-  return detectBackendUrl();
-}
-
-const API = axios.create();
-
-API.interceptors.request.use(async (config) => {
-  const baseUrl = await detectBackendUrl();
-  config.baseURL = `${baseUrl}/api`;
-
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-
+api.interceptors.request.use(config => {
+  config.baseURL = getBackendUrl() + '/api';
+  const token = window.localStorage.getItem('token');
+  if (token) config.headers.Authorization = 'Bearer ' + token;
   return config;
 });
 
-export const register = (data) => API.post('/auth/register', data);
-export const login = (data) => API.post('/auth/login', data);
-export const getMe = () => API.get('/auth/me');
-export const updateProfile = (data) => API.put('/auth/profile', data);
-export const linkTelegram = (data) => API.post('/auth/link-telegram', data);
-export const linkWhatsapp = (data) => API.post('/auth/link-whatsapp', data);
-export const searchUser = (email) => API.get(`/auth/search?email=${encodeURIComponent(email)}`);
+export function errorMessage(error, fallback) {
+  return typeof error.response?.data?.error === 'string' ? error.response.data.error : fallback;
+}
 
-export const getContacts = () => API.get('/contacts');
-export const addContact = (data) => API.post('/contacts', data);
-export const deleteContact = (id) => API.delete(`/contacts/${id}`);
+export const register = data => api.post('/auth/register', data);
+export const login = data => api.post('/auth/login', data);
+export const getMe = () => api.get('/auth/me');
+export const updateProfile = data => api.put('/auth/profile', data);
+export const linkTelegram = data => api.post('/auth/link-telegram', data);
+export const linkWhatsapp = data => api.post('/auth/link-whatsapp', data);
+export const getContacts = () => api.get('/contacts');
+export const addContact = data => api.post('/contacts', data);
+export const deleteContact = id => api.delete('/contacts/' + id);
+export const getCallHistory = () => api.get('/calls/history');
 
-export const getCallHistory = () => API.get('/calls/history');
-export const logCall = (data) => API.post('/calls/log', data);
-
-export const uploadVoiceSample = (formData) => API.post('/voice/clone', formData, {
-  headers: { 'Content-Type': 'multipart/form-data' },
-  timeout: 60000
-});
-export const getVoiceStatus = () => API.get('/voice/status');
-export const deleteVoiceClone = () => API.delete('/voice/clone');
-
-export default API;
+export async function getCallConfig() {
+  const { data } = await api.get('/calls/config', { timeout: 5000 });
+  if (!Array.isArray(data?.rtc?.iceServers)) throw new Error('The call service is unavailable. Try again shortly.');
+  return data;
+}

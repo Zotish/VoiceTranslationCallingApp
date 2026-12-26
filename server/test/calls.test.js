@@ -1,0 +1,167 @@
+const assert = require('node:assert/strict');
+const { createHmac, randomUUID } = require('node:crypto');
+const { once } = require('node:events');
+const test = require('node:test');
+const mongoose = require('mongoose');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const { io: connect } = require('socket.io-client');
+const { createServer } = require('../index');
+const { getIceConfig } = require('../services/ice');
+
+function nextEvent(socket, name, filter = () => true) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      socket.off(name, receive);
+      reject(new Error('Timed out waiting for ' + name));
+    }, 4000);
+    function receive(payload) {
+      if (!filter(payload)) return;
+      clearTimeout(timeout);
+      socket.off(name, receive);
+      resolve(payload);
+    }
+    socket.on(name, receive);
+  });
+}
+
+test('TURN config uses expiring signed credentials', () => {
+  const keys = ['TURN_URLS', 'TURN_SHARED_SECRET', 'TURN_RELAY_ONLY'];
+  const previous = keys.map(key => process.env[key]);
+  try {
+    process.env.TURN_URLS = 'turn:relay.example.test:3478,turns:relay.example.test:443?transport=tcp';
+    process.env.TURN_SHARED_SECRET = 'test-secret';
+    process.env.TURN_RELAY_ONLY = 'true';
+    const config = getIceConfig('test-user');
+    const relay = config.iceServers[1];
+    assert.equal(config.iceTransportPolicy, 'relay');
+    assert.equal(relay.urls.length, 2);
+    assert.match(relay.username, /^\d+:test-user$/);
+    assert.ok(Number(relay.username.split(':')[0]) > Date.now() / 1000);
+    assert.equal(relay.credential, createHmac('sha1', 'test-secret').update(relay.username).digest('base64'));
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
+  }
+});
+
+test('two authenticated callers can ring, reconnect media, share captions, and read one call record', { timeout: 35000 }, async t => {
+  const database = await MongoMemoryServer.create();
+  let app;
+  const sockets = [];
+  t.after(async () => {
+    await app?.shutdownCalls();
+    sockets.forEach(socket => socket.disconnect());
+    await app?.io.close();
+    await mongoose.disconnect();
+    await database.stop();
+  });
+  await mongoose.connect(database.getUri());
+  const speechFrames = [];
+  app = createServer({
+    captionsEnabled: true,
+    transcribe: async ({ language, onText }) => ({
+      write(frame) {
+        speechFrames.push({ language, bytes: frame.length });
+        onText(language === 'bn' ? 'Bangla phrase' : 'English phrase');
+      },
+      close() {}
+    }),
+    translate: async (text, from, to) => to + ' caption for ' + text
+  });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+
+  async function api(path, { token, data } = {}) {
+    const response = await fetch(base + '/api' + path, {
+      method: data ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: data && JSON.stringify(data)
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  const register = async (name, language) => {
+    const response = await api('/auth/register', {
+      data: { name, language, email: name.toLowerCase() + '@example.test', password: 'test-password' }
+    });
+    assert.equal(response.status, 201);
+    return response.body;
+  };
+  const caller = await register('Caller', 'bn');
+  const callee = await register('Callee', 'en');
+  assert.equal((await api('/calls/config')).status, 401);
+  assert.equal((await api('/contacts', { token: caller.token, data: { email: callee.user.email } })).status, 201);
+
+  const denied = connect(base, { transports: ['websocket'], reconnection: false });
+  sockets.push(denied);
+  assert.match((await nextEvent(denied, 'connect_error')).message, /sign in/i);
+
+  const open = account => {
+    const socket = connect(base, { auth: { token: account.token }, transports: ['websocket'], reconnectionDelay: 200 });
+    sockets.push(socket);
+    return socket;
+  };
+  const a = open(caller);
+  const b = open(callee);
+  await Promise.all([nextEvent(a, 'connect'), nextEvent(b, 'connect')]);
+  const busyTab = open(callee);
+  await nextEvent(busyTab, 'connect');
+  const id = randomUUID();
+  const request = (socket, event, data) => socket.timeout(4500).emitWithAck(event, { id, ...data });
+  const offer = { type: 'offer', sdp: 'offer fixture' };
+  const answer = { type: 'answer', sdp: 'answer fixture' };
+  const invite = nextEvent(b, 'incoming-call');
+  const secondInvite = nextEvent(busyTab, 'incoming-call');
+  assert.equal((await request(a, 'call-start', { to: callee.user.id, offer })).ok, true);
+  assert.equal((await invite).peer.userId, caller.user.id);
+  assert.equal((await secondInvite).id, id);
+
+  const firstCandidate = { candidate: 'candidate fixture', sdpMid: '0' };
+  a.emit('call-ice', { id, generation: 0, candidate: firstCandidate });
+  const gotCandidate = nextEvent(b, 'call-ice');
+  const accepted = nextEvent(a, 'call-accepted');
+  const cleared = nextEvent(busyTab, 'incoming-cleared');
+  assert.equal((await request(b, 'call-accept', { answer })).ok, true);
+  assert.deepEqual((await accepted).answer, answer);
+  assert.deepEqual((await gotCandidate).candidate, firstCandidate);
+  assert.equal((await cleared).id, id);
+  assert.equal((await request(busyTab, 'call-status')).ok, false);
+  a.emit('call-connected', { id });
+  b.emit('call-connected', { id });
+
+  assert.equal((await request(a, 'caption-start', { sampleRate: 16000 })).ok, true);
+  assert.equal((await request(b, 'caption-start', { sampleRate: 16000 })).ok, true);
+  const receivedA = nextEvent(a, 'caption-text', event => !event.yours);
+  const receivedB = nextEvent(b, 'caption-text', event => !event.yours);
+  a.emit('caption-audio', id, Buffer.alloc(3200));
+  b.emit('caption-audio', id, Buffer.alloc(3200));
+  assert.equal((await receivedA).text, 'bn caption for English phrase');
+  assert.equal((await receivedB).text, 'en caption for Bangla phrase');
+  assert.equal(speechFrames.length, 2);
+
+  const oldSocketId = b.id;
+  const reconnected = nextEvent(b, 'connect');
+  b.io.engine.close();
+  await reconnected;
+  assert.equal(b.id, oldSocketId);
+  assert.equal((await request(b, 'call-status')).ok, true);
+  const newOffer = nextEvent(b, 'call-reoffer');
+  assert.equal((await request(a, 'call-reoffer', { generation: 1, offer })).ok, true);
+  assert.equal((await newOffer).generation, 1);
+  const newAnswer = nextEvent(a, 'call-reanswer');
+  assert.equal((await request(b, 'call-reanswer', { generation: 1, answer })).ok, true);
+  assert.equal((await newAnswer).generation, 1);
+
+  const ended = nextEvent(b, 'call-ended');
+  a.emit('call-end', { id });
+  assert.equal((await ended).reason, 'ended');
+  await app.shutdownCalls();
+  for (const account of [caller, callee]) {
+    const history = await api('/calls/history', { token: account.token });
+    assert.equal(history.status, 200);
+    assert.equal(history.body.length, 1);
+    assert.equal(history.body[0].callId, id);
+  }
+});

@@ -1,0 +1,389 @@
+const { performance } = require('node:perf_hooks');
+const { verifyToken } = require('../middleware/auth');
+const CallLog = require('../models/CallLog');
+const Contact = require('../models/Contact');
+const User = require('../models/User');
+const { canTranscribe } = require('./captions');
+const { isSupportedLanguage } = require('./translation');
+
+const RING_TIMEOUT_MS = 35000;
+const SIGNAL_TIMEOUT_MS = 15000;
+const MAX_CANDIDATES = 64;
+const MAX_CALL_MS = 2 * 60 * 60 * 1000;
+const roomForUser = id => 'user:' + id;
+const presenceRoom = id => 'presence:' + id;
+const validCallId = id => typeof id === 'string' && /^[\da-f-]{36}$/i.test(id);
+const validUserId = id => typeof id === 'string' && /^[\da-f]{24}$/i.test(id);
+const validDescription = (value, type) => value?.type === type &&
+  typeof value.sdp === 'string' && value.sdp.length > 0 && value.sdp.length <= 24000;
+const accepted = { ok: true };
+const failure = error => ({ ok: false, error });
+const publicProfile = user => ({
+  userId: String(user._id),
+  name: user.name,
+  language: isSupportedLanguage(user.language) ? user.language : 'en'
+});
+
+function configureSignaling(io, { transcribe, translate, captions }) {
+  const byId = new Map();
+  const byUser = new Map();
+  const logWrites = new Set();
+  let closing = false;
+
+  const isOnline = id => Boolean(io.sockets.adapter.rooms.get(roomForUser(id))?.size);
+  const publishPresence = id => io.to(presenceRoom(id)).emit('presence-change', { id, online: isOnline(id) });
+  const emitTo = (participant, event, payload) => {
+    if (participant.socketId) io.to(participant.socketId).emit(event, payload);
+    else io.to(roomForUser(participant.profile.userId)).emit(event, payload);
+  };
+
+  function stopCaption(participant) {
+    const caption = participant.caption;
+    participant.caption = null;
+    caption?.stream?.close();
+  }
+
+  function finish(call, reason) {
+    if (!byId.delete(call.id)) return;
+    clearTimeout(call.timeout);
+    for (const p of [call.caller, call.callee]) {
+      byUser.delete(p.profile.userId);
+      clearTimeout(p.disconnectTimer);
+      stopCaption(p);
+      emitTo(p, 'call-ended', { id: call.id, reason });
+    }
+
+    if (!call.connectedAt) return;
+    const from = call.caller.profile;
+    const to = call.callee.profile;
+    const write = CallLog.updateOne({ callId: call.id }, {
+      $setOnInsert: {
+        callId: call.id,
+        callerId: from.userId,
+        callerName: from.name,
+        calleeId: to.userId,
+        calleeName: to.name,
+        fromLang: from.language,
+        toLang: to.language,
+        duration: Math.floor((Date.now() - call.connectedAt) / 1000),
+        type: 'outgoing'
+      }
+    }, { upsert: true }).catch(err => console.error('Call history write failed', err.name))
+      .finally(() => logWrites.delete(write));
+    logWrites.add(write);
+  }
+
+  io.use(async (socket, next) => {
+    try {
+      const { id } = verifyToken(socket.handshake.auth?.token);
+      if ((socket.recovered && socket.data.userId !== id) || !await User.exists({ _id: id })) {
+        return next(new Error('Sign in again'));
+      }
+      socket.data.userId = id;
+      return next();
+    } catch {
+      return next(new Error('Sign in again'));
+    }
+  });
+
+  io.on('connection', socket => {
+    const userId = socket.data.userId;
+    let lastRingAt = 0;
+    let pendingRing;
+    let presenceRequest = 0;
+    let lastCaptionStart = 0;
+    socket.join(roomForUser(userId));
+    publishPresence(userId);
+
+    function participantOf(call) {
+      if (call?.caller.socketId === socket.id) return call.caller;
+      if (call?.callee.socketId === socket.id) return call.callee;
+      return null;
+    }
+
+    function active(id) {
+      const call = byId.get(id);
+      const me = participantOf(call);
+      if (!me || call.phase !== 'accepted') return null;
+      const peer = me === call.caller ? call.callee : call.caller;
+      return { call, me, peer };
+    }
+
+    function respond(event, handler) {
+      socket.on(event, (payload, reply) => {
+        const send = typeof reply === 'function' ? reply : () => {};
+        Promise.resolve().then(() => handler(payload || {}))
+          .then(result => send(result || accepted))
+          .catch(err => {
+            console.error('Call action failed', event, err.name);
+            send(failure('The call service is temporarily unavailable.'));
+          });
+      });
+    }
+
+    const refreshPresence = async () => {
+      const request = ++presenceRequest;
+      const contacts = await Contact.find({ userId }).select('contactUserId').limit(500).lean();
+      if (!socket.connected || request !== presenceRequest) return;
+      const ids = contacts.map(contact => String(contact.contactUserId));
+      for (const room of socket.rooms) {
+        if (room.startsWith('presence:')) socket.leave(room);
+      }
+      socket.join(ids.map(presenceRoom));
+      socket.emit('presence-list', ids.filter(isOnline));
+    };
+    refreshPresence().catch(err => console.error('Presence lookup failed', err.name));
+    respond('presence-refresh', refreshPresence);
+
+    const returning = byUser.get(userId);
+    const participant = participantOf(returning);
+    if (participant) clearTimeout(participant.disconnectTimer);
+    if (returning?.phase === 'ringing' && returning.callee.profile.userId === userId) {
+      socket.emit('incoming-call', { id: returning.id, peer: returning.caller.profile, offer: returning.offer });
+    }
+
+    respond('call-start', async ({ id, to, offer }) => {
+      if (closing) return failure('The call service is restarting.');
+      if (!validCallId(id) || !validUserId(to) || to === userId || !validDescription(offer, 'offer')) {
+        return failure('Unable to start this call.');
+      }
+      if (pendingRing || Date.now() - lastRingAt < 1500) return failure('Wait a moment before calling again.');
+      lastRingAt = Date.now();
+      if (!isOnline(to)) return failure('This contact is offline.');
+      const ring = { id, cancelled: false };
+      pendingRing = ring;
+      let contact, caller, callee;
+      try {
+        [contact, caller, callee] = await Promise.all([
+          Contact.exists({ userId, contactUserId: to }),
+          User.findById(userId).select('name language').lean(),
+          User.findById(to).select('name language').lean()
+        ]);
+      } finally {
+        pendingRing = null;
+      }
+      if (ring.cancelled) return failure('The call was cancelled.');
+      if (!contact || !caller || !callee) return failure('This call requires a saved contact.');
+      if (!socket.connected || closing || !isOnline(to)) return failure('This contact is unavailable.');
+      if (byId.has(id) || byUser.has(userId) || byUser.has(to)) return failure('Someone is already on a call.');
+      const call = {
+        id,
+        phase: 'ringing',
+        caller: { socketId: socket.id, profile: publicProfile(caller) },
+        callee: { profile: publicProfile(callee) },
+        offer,
+        generation: 0,
+        sequence: 0,
+        candidates: []
+      };
+      byId.set(id, call);
+      byUser.set(userId, call);
+      byUser.set(to, call);
+      call.timeout = setTimeout(() => finish(call, 'unanswered'), RING_TIMEOUT_MS);
+      emitTo(call.callee, 'incoming-call', { id, peer: call.caller.profile, offer });
+      return { ok: true, peer: call.callee.profile };
+    });
+
+    respond('call-accept', ({ id, answer }) => {
+      const call = byId.get(id);
+      if (call?.phase !== 'ringing' || call.callee.profile.userId !== userId ||
+          !validDescription(answer, 'answer')) return failure('This call is no longer available.');
+
+      call.phase = 'accepted';
+      call.offer = null;
+      call.callee.socketId = socket.id;
+      clearTimeout(call.timeout);
+      call.timeout = setTimeout(() => finish(call, 'unreachable'), 32000);
+      socket.to(roomForUser(userId)).emit('incoming-cleared', { id });
+      emitTo(call.caller, 'call-accepted', { id, peer: call.callee.profile, answer });
+      for (const candidate of call.candidates) {
+        emitTo(call.callee, 'call-ice', { id, generation: 0, candidate });
+      }
+      call.candidates = [];
+    });
+
+    socket.on('call-decline', payload => {
+      const { id } = payload || {};
+      const call = byId.get(id);
+      if (call?.phase === 'ringing' && call.callee.profile.userId === userId) finish(call, 'declined');
+    });
+
+    socket.on('call-end', payload => {
+      const { id } = payload || {};
+      if (pendingRing && pendingRing.id === id) pendingRing.cancelled = true;
+      const call = byId.get(id);
+      if (participantOf(call)) finish(call, call.phase === 'ringing' ? 'cancelled' : 'ended');
+    });
+
+    respond('call-status', ({ id }) => {
+      const call = byId.get(id);
+      return participantOf(call) ? accepted : failure('The call has ended.');
+    });
+
+    socket.on('call-connected', payload => {
+      const { id } = payload || {};
+      const state = active(id);
+      if (!state) return;
+      const { call, me, peer } = state;
+      me.connected = true;
+      if (!call.connectedAt && peer.connected) {
+        call.connectedAt = Date.now();
+        clearTimeout(call.timeout);
+        call.timeout = setTimeout(() => finish(call, 'limit'), MAX_CALL_MS);
+      }
+    });
+
+    socket.on('call-ice', payload => {
+      const { id, generation, candidate } = payload || {};
+      const call = byId.get(id);
+      const me = participantOf(call);
+      if (!me || generation !== call.generation || typeof candidate?.candidate !== 'string' ||
+          candidate.candidate.length > 2048) return;
+      if (me.candidateGeneration !== generation) {
+        me.candidateGeneration = generation;
+        me.candidateCount = 0;
+      }
+      if (++me.candidateCount > MAX_CANDIDATES) return;
+      if (call.phase === 'ringing') {
+        call.candidates.push(candidate);
+        return;
+      }
+      const peer = me === call.caller ? call.callee : call.caller;
+      emitTo(peer, 'call-ice', { id, generation, candidate });
+    });
+
+    socket.on('call-recover', payload => {
+      const { id } = payload || {};
+      const state = active(id);
+      if (!state || state.me !== state.call.callee) return;
+      const now = Date.now();
+      if (now - (state.me.lastRecovery || 0) < 2500) return;
+      state.me.lastRecovery = now;
+      emitTo(state.peer, 'call-recover', { id });
+    });
+
+    respond('call-reoffer', ({ id, generation, offer }) => {
+      const state = active(id);
+      if (!state || state.me !== state.call.caller || !validDescription(offer, 'offer') ||
+          generation !== state.call.generation + 1 || state.call.awaitingAnswer) {
+        return failure('Unable to reconnect this call.');
+      }
+      const now = Date.now();
+      if (now - (state.call.lastOffer || 0) < 2500) return failure('A reconnect is already in progress.');
+      state.call.lastOffer = now;
+      state.call.generation = generation;
+      state.call.awaitingAnswer = true;
+      emitTo(state.peer, 'call-reoffer', { id, generation, offer });
+    });
+
+    respond('call-reanswer', ({ id, generation, answer }) => {
+      const state = active(id);
+      if (!state || state.me !== state.call.callee || !state.call.awaitingAnswer ||
+          generation !== state.call.generation || !validDescription(answer, 'answer')) {
+        return failure('Unable to reconnect this call.');
+      }
+      state.call.awaitingAnswer = false;
+      emitTo(state.peer, 'call-reanswer', { id, generation, answer });
+    });
+
+    respond('caption-start', async ({ id, sampleRate }) => {
+      const state = active(id);
+      if (!captions || !state || !state.me.connected ||
+          !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96000) {
+        return failure('Voice translation is unavailable.');
+      }
+      const { call, me, peer } = state;
+      if (!canTranscribe(me.profile.language)) return failure('Voice translation is unavailable in your language.');
+      if (me.caption || Date.now() - lastCaptionStart < 1500) return failure('Wait a moment and try again.');
+      lastCaptionStart = Date.now();
+      const caption = { bytesPerMs: sampleRate * 2 / 1000, credit: sampleRate, updatedAt: performance.now(), pending: 0 };
+      me.caption = caption;
+      const source = me.profile.language;
+      const target = peer.profile.language;
+      try {
+        caption.stream = await transcribe({
+          language: source,
+          sampleRate,
+          async onText(transcript) {
+            if (me.caption !== caption || caption.pending >= 3) return;
+            const original = transcript.slice(0, 1000);
+            const sequence = ++call.sequence;
+            caption.pending += 1;
+            let text = original;
+            let translated = false;
+            try {
+              if (source !== target) {
+                text = await translate(original, source, target);
+                translated = true;
+              }
+            } catch (error) {
+              if (error.code === 'QUOTA' && me.caption === caption) {
+                stopCaption(me);
+                socket.emit('caption-error', { id, message: 'Free translation limit reached. Try later.' });
+                return;
+              }
+              console.warn('Caption translation unavailable');
+            } finally {
+              caption.pending -= 1;
+            }
+            if (me.caption !== caption) return;
+            const base = { id, sequence, speaker: me.profile.name, original, source, target };
+            socket.emit('caption-text', { ...base, yours: true, text: original, translated: false });
+            io.sockets.sockets.get(peer.socketId)?.emit('caption-text', { ...base, yours: false, text, translated });
+          },
+          onError(error) {
+            if (me.caption !== caption) return;
+            stopCaption(me);
+            socket.emit('caption-error', { id, message: error?.code === 'QUOTA'
+              ? 'Free translation limit reached. Try later.' : 'Translation paused. Try turning it on again.' });
+          }
+        });
+      } catch {
+        if (me.caption === caption) stopCaption(me);
+        return failure('Speech recognition is unavailable.');
+      }
+      if (me.caption !== caption) {
+        caption.stream.close();
+        return failure('Captions were stopped.');
+      }
+    });
+
+    socket.on('caption-audio', (id, frame) => {
+      const caption = active(id)?.me.caption;
+      if (!caption?.stream || !Buffer.isBuffer(frame) || frame.length % 2 || frame.length > 24000) return;
+      const now = performance.now();
+      caption.credit = Math.min(caption.bytesPerMs * 500, caption.credit + (now - caption.updatedAt) * caption.bytesPerMs * 1.2);
+      caption.updatedAt = now;
+      if (caption.credit < frame.length) return;
+      caption.credit -= frame.length;
+      caption.stream.write(frame);
+    });
+
+    socket.on('caption-stop', payload => {
+      const { id } = payload || {};
+      const state = active(id);
+      if (state) stopCaption(state.me);
+    });
+
+    socket.on('disconnect', reason => {
+      publishPresence(userId);
+      const call = byUser.get(userId);
+      const me = participantOf(call);
+      if (!me) return;
+      stopCaption(me);
+      if (reason === 'client namespace disconnect' || closing) {
+        finish(call, 'ended');
+      } else {
+        me.disconnectTimer = setTimeout(() => finish(call, 'disconnected'), SIGNAL_TIMEOUT_MS);
+      }
+    });
+  });
+
+  return async () => {
+    closing = true;
+    for (const call of byId.values()) finish(call, 'disconnected');
+    await Promise.all(logWrites);
+  };
+}
+
+module.exports = { configureSignaling };

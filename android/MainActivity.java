@@ -1,0 +1,149 @@
+package com.zotish.voicetranslate;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import java.util.Locale;
+import android.webkit.*;
+import java.io.IOException;
+import java.util.Collections;
+
+public final class MainActivity extends Activity {
+    private static final String HOST = "appassets.androidplatform.net";
+    private static final int MIC = 10;
+    private WebView browser;
+    private PermissionRequest pending;
+    private TextToSpeech speech;
+    private boolean ready;
+
+    private void result(String id, boolean success) {
+        if (id == null || !id.matches("[0-9]+")) return;
+        runOnUiThread(() -> {
+            if (!isDestroyed()) browser.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('vt-speech',{detail:{id:" + id +
+                ",ok:" + success + "}}))", null);
+        });
+    }
+
+    private void initializeSpeech() {
+        speech = new TextToSpeech(this, status -> ready = status == TextToSpeech.SUCCESS);
+        speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) {}
+            @Override public void onDone(String id) { result(id, true); }
+            @Override public void onError(String id) { result(id, false); }
+        });
+        browser.addJavascriptInterface(new Object() {
+            @JavascriptInterface public void play(String id, String language, String text) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || !ready || text == null || text.length() > 4000 ||
+                            language == null || !language.matches("[a-z]{2}(-[A-Z]{2})?") ||
+                            speech.setLanguage(Locale.forLanguageTag(language)) < 0 ||
+                            speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
+                        result(id, false);
+                    }
+                });
+            }
+            @JavascriptInterface public void stop() {
+                runOnUiThread(() -> { if (!isDestroyed()) speech.stop(); });
+            }
+        }, "VoiceOutput");
+    }
+
+    private boolean local(Uri uri) {
+        return "https".equals(uri.getScheme()) && HOST.equals(uri.getAuthority());
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        browser = new WebView(this);
+        browser.setBackgroundColor(0xfffafcf9);
+        browser.setFitsSystemWindows(true);
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            browser.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets pad = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                view.setPadding(pad.left, pad.top, pad.right, pad.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(browser);
+        WebSettings settings = browser.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !local(request.getUrl());
+            }
+
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (!local(uri)) return null;
+                String file = request.isForMainFrame() ? "index.html" : uri.getPath().substring(1);
+                if (!file.matches("[a-zA-Z0-9_./-]+") || file.contains("..")) {
+                    return new WebResourceResponse("text/plain", "UTF-8", null);
+                }
+                String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                    MimeTypeMap.getFileExtensionFromUrl(file));
+                if (file.endsWith(".js")) mime = "text/javascript";
+                if (file.endsWith(".woff2")) mime = "font/woff2";
+                try {
+                    String policy = "default-src 'self'; connect-src https: wss:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none'";
+                    return new WebResourceResponse(mime, null, 200, "OK",
+                        Collections.singletonMap("Content-Security-Policy", policy), getAssets().open(file));
+                } catch (IOException ignored) {
+                    return new WebResourceResponse("text/plain", "UTF-8", null);
+                }
+            }
+        });
+        browser.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                String[] resources = request.getResources();
+                if (!local(request.getOrigin()) || pending != null || resources.length != 1 ||
+                        !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
+                    request.deny();
+                } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(resources);
+                } else {
+                    pending = request;
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC);
+                }
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pending == request) pending = null;
+            }
+        });
+        initializeSpeech();
+        browser.loadUrl("https://" + HOST + "/");
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != MIC || pending == null) return;
+        PermissionRequest request = pending;
+        pending = null;
+        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        } else request.deny();
+    }
+
+    @Override public void onBackPressed() {
+        if (browser.canGoBack()) browser.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onDestroy() {
+        if (pending != null) pending.deny();
+        speech.stop();
+        speech.shutdown();
+        browser.destroy();
+        super.onDestroy();
+    }
+}

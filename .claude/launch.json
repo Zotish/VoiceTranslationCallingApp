@@ -5,7 +5,7 @@
       "name": "Backend Server (Express + Socket.IO)",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["start", "--prefix", "server"],
-      "port": 5001,
+      "port": 5000,
       "autoPort": false
     },
     {
@@ -13,7 +13,7 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["start", "--prefix", "client"],
       "port": 3000,
-      "autoPort": true
+      "autoPort": false
     }
   ]
 }

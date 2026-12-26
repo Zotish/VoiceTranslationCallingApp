@@ -9,17 +9,15 @@ const router = express.Router();
 router.get('/', authMiddleware, async (req, res) => {
   try {
     const contacts = await Contact.find({ userId: req.user.id })
-      .populate('contactUserId', 'name email language linkedTelegram linkedWhatsapp')
+      .populate('contactUserId', 'name email language')
       .sort({ createdAt: -1 });
 
-    const contactList = contacts.map(c => ({
+    const contactList = contacts.filter(c => c.contactUserId).map(c => ({
       id: c._id,
       userId: c.contactUserId._id,
       name: c.contactUserId.name,
       email: c.contactUserId.email,
       language: c.contactUserId.language,
-      linkedTelegram: c.contactUserId.linkedTelegram,
-      linkedWhatsapp: c.contactUserId.linkedWhatsapp,
       addedAt: c.createdAt
     }));
 
@@ -33,11 +31,13 @@ router.get('/', authMiddleware, async (req, res) => {
 // Add contact by email
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ error: 'Email required' });
+    const { email } = req.body || {};
+    if (typeof email !== 'string' || !email.trim() || email.length > 254) {
+      return res.status(400).json({ error: 'Enter a valid email address' });
+    }
 
     const contactUser = await User.findOne({
-      email: email.toLowerCase(),
+      email: email.trim().toLowerCase(),
       _id: { $ne: req.user.id }
     });
 
@@ -68,13 +68,15 @@ router.post('/', authMiddleware, async (req, res) => {
       addedAt: contact.createdAt
     });
   } catch (err) {
-    console.error('Add contact error:', err);
+    if (err.code === 11000) return res.status(400).json({ error: 'Already in contacts' });
+    console.error('Could not add contact', err.name);
     res.status(500).json({ error: 'Server error' });
   }
 });
 
 // Delete contact
 router.delete('/:id', authMiddleware, async (req, res) => {
+  if (!/^[\da-f]{24}$/i.test(req.params.id)) return res.status(404).json({ error: 'Contact not found' });
   try {
     const result = await Contact.findOneAndDelete({
       _id: req.params.id,
