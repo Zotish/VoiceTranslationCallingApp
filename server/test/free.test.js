@@ -55,7 +55,7 @@ test('a gap in packet delivery and a short pause both preserve the phrase', asyn
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(request.mock.callCount(), 1);
   const body = JSON.parse(request.mock.calls[0].arguments[1].body);
-  // After 5 seconds the first short pause ends the phrase, including all voiced frames.
+  // The first short pause after sustained speech ends the phrase.
   assert.equal(Buffer.from(body.audio, 'base64').length, 44 + 50 * 3200);
   stream.close();
 });
@@ -91,5 +91,25 @@ test('overlapping recognition preserves the order of replies', async t => {
   requests[0]('first');
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(messages, ['first', 'second']);
+  stream.close();
+});
+
+test('a slow first translation does not block the next request or reorder playback', async t => {
+  let count = 0;
+  t.mock.method(global, 'fetch', async () => Response.json({ success: true, result: { text: String(++count) } }));
+  const pending = [];
+  const heard = [];
+  const stream = openStream({
+    language: 'bn', sampleRate: 16000, onError: assert.fail,
+    prepareTranslation: text => new Promise(resolve => pending.push(() => resolve('reply ' + text))),
+    onText: (_, signal, translated) => heard.push(translated)
+  });
+  for (let i = 0; i < 24; i++) stream.write(Buffer.alloc(3200, i % 12 < 5 ? 10 : 0));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending.length, 2);
+  pending[1]();
+  pending[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, ['reply 1', 'reply 2']);
   stream.close();
 });

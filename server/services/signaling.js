@@ -300,14 +300,31 @@ function configureSignaling(io, { transcribe, translate, captions }) {
       me.caption = caption;
       const source = me.profile.language;
       const target = peer.profile.language;
+      // Only reuse exact phrases within this speaker's active session.
+      const recent = new Map();
+      async function prepareTranslation(original, signal) {
+        if (source === target) return { text: original, translated: false };
+        if (recent.has(original)) return recent.get(original);
+        const task = translate(original, source, target, signal)
+          .then(text => ({ text, translated: true }))
+          .catch(error => {
+            recent.delete(original);
+            if (error.code === 'QUOTA' || error.code === 'AUTH') throw error;
+            return { text: original, translated: false };
+          });
+        if (recent.size >= 24) recent.delete(recent.keys().next().value);
+        recent.set(original, task);
+        return task;
+      }
       try {
         caption.stream = await transcribe({
+          prepareTranslation,
           language: source,
           sampleRate,
           onWarning(message) {
             if (me.caption === caption) socket.emit('caption-warning', { id, message });
           },
-          async onText(transcript, signal) {
+          async onText(transcript, signal, prepared) {
             if (me.caption !== caption || caption.pending >= 3) return;
             const original = transcript.slice(0, 1000);
             const sequence = ++call.sequence;
@@ -315,10 +332,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
             let text = original;
             let translated = false;
             try {
-              if (source !== target) {
-                text = await translate(original, source, target, signal);
-                translated = true;
-              }
+              ({ text, translated } = prepared || await prepareTranslation(original, signal));
             } catch (error) {
               if (error.code === 'QUOTA' && me.caption === caption) {
                 stopCaption(me);
