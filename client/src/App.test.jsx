@@ -1,5 +1,5 @@
 import React from 'react';
-import { gateSilence } from './services/captionCapture';
+import { gateSilence, speechEncoder } from './services/captionCapture';
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -8,6 +8,29 @@ import { useCall } from './context/CallContext';
 import { voiceOutput } from './services/voiceOutput';
 
 vi.mock('./context/CallContext', () => ({ useCall: vi.fn() }));
+
+test('unsupported frame sizes switch to PCM and preserve the buffered frames in order', () => {
+  const send = vi.fn();
+  const first = new ArrayBuffer(1280);
+  const second = new ArrayBuffer(1280);
+  let callback;
+  vi.stubGlobal('AudioData', class { close() {} });
+  vi.stubGlobal('AudioEncoder', class {
+    constructor({ output }) { callback = output; }
+    configure() {}
+    encode() {}
+    close() {}
+  });
+  const codec = speechEncoder(send);
+  codec.write(first);
+  codec.write(second);
+  callback({ duration: 20000 });
+  expect(send.mock.calls[0][0]).toBe(first);
+  expect(send.mock.calls[1][0]).toBe(second);
+  codec.close();
+  callback({ duration: 20000 });
+  expect(send).toHaveBeenCalledTimes(2);
+});
 
 test('silent capture preserves speech edges and stops sending idle audio', () => {
   const send = vi.fn();

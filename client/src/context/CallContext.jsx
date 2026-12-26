@@ -70,6 +70,7 @@ export function CallProvider({ children }) {
 
   function startSession({ id, peer, offer }) {
     if (current.current) return false;
+    window.speechSynthesis?.getVoices();
     const outgoing = !offer;
     setIncoming(null);
     setCaptions([]);
@@ -157,17 +158,18 @@ export function CallProvider({ children }) {
     }
     let capture;
     try {
-      capture = createCaptionCapture(peerCall.stream, frame => {
+      capture = createCaptionCapture(peerCall.stream, (frame, opus) => {
         if (session.sharing && connection.connected && connection.io.engine.writeBuffer.length < 100) {
-          connection.emit('caption-audio', id, frame);
+          connection.emit(opus ? 'caption-opus' : 'caption-audio', id, frame);
         }
       });
       session.capture = capture;
       updateView(id, { captionStatus: 'starting', captionMessage: '' });
       const sampleRate = await capture.ready;
       if (session.capture !== capture) return;
-      await requestSignal(connection, 'caption-start', { id, sampleRate });
+      const response = await requestSignal(connection, 'caption-start', { id, sampleRate });
       if (session.capture !== capture) return;
+      if (response.opus) capture.enableOpus();
       session.sharing = true;
       updateView(id, { captionStatus: 'on', captionMessage: '' });
     } catch (error) {
@@ -232,6 +234,7 @@ export function CallProvider({ children }) {
         setCaptions(previous => [...previous, caption]
           .sort((first, second) => first.sequence - second.sequence).slice(-50));
       }),
+      'caption-use-pcm': dispatch((peer, data, session) => session.capture?.usePcm()),
       'caption-warning': dispatch((peer, { message }) => updateView(peer.id, { captionMessage: message })),
       'caption-error': dispatch((peer, { message }, session) => stopCaptions(session, message)),
       disconnect: () => {

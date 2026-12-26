@@ -80,13 +80,15 @@ function startLiveSpeech(options, dial = connect) {
     return prepareTranslation(text, signal).then(value => ({ value }), error => ({ error }));
   }
 
-  const normalize = text => text.toLowerCase().replace(/[.!।,]+$/u, '').trim();
+  // Final ASR adds sentence punctuation and capitalization after the interim words.
+  // Keep questions and numbers distinct when deciding whether to reuse a prediction.
+  const normalize = text => text.toLowerCase().replace(/([a-z])[.,!]+(?=\s|$)/g, '$1').trim();
   function predict() {
     if (!interim || signal.aborted || fallback || pending >= 3) return;
     const key = normalize(interim);
     if (predictions.has(key) || predictions.size >= 2) return;
     // Reserve the second request for the newest hypothesis at a speech boundary.
-    if (predictions.size && quiet < bytesPerSecond * 0.08) return;
+    if (predictions.size && quiet < bytesPerSecond * 0.08 && !/[.?!]$/.test(interim)) return;
     predictions.set(key, prepare(interim));
   }
   socket.on('message', raw => {
@@ -101,8 +103,8 @@ function startLiveSpeech(options, dial = connect) {
       if (text !== interim) {
         interim = text;
         clearTimeout(predictionTimer);
-        if (quiet >= bytesPerSecond * 0.08) predict();
-        else if (text.length >= 10) predictionTimer = setTimeout(predict, 140);
+        if (quiet >= bytesPerSecond * 0.08 || /[.?!]$/.test(text)) predict();
+        else if (text.length >= 10) predictionTimer = setTimeout(predict, 100);
       }
       return;
     }
@@ -121,7 +123,10 @@ function startLiveSpeech(options, dial = connect) {
     if (pending >= 3) return onWarning('Translation is catching up. Please repeat.');
     const start = performance.now();
     const gap = Math.round(start - lastVoice);
-    const task = prediction ?? prepare(text);
+    const task = prediction ? prediction.then(outcome => {
+      if (outcome.error || outcome.value.translated || outcome.value.text === text) return outcome;
+      return prepare(text);
+    }) : prepare(text);
     pending++;
     delivery = delivery.then(async () => {
       const { value, error } = await task;

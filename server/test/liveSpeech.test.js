@@ -13,7 +13,7 @@ function setup() {
   socket.close = () => { socket.readyState = 3; };
   const stream = startLiveSpeech({
     language: 'en', sampleRate: 16000, onError: assert.fail, onWarning: assert.fail,
-    prepareTranslation: async text => { translated.push(text); return { text }; },
+    prepareTranslation: async text => { translated.push(text); return { text, translated: true }; },
     onText: (text, signal, result) => heard.push(result.text)
   }, () => socket);
   const result = (text, final) => socket.emit('message', JSON.stringify({
@@ -56,6 +56,18 @@ test('revised speech replaces interim text and closing cancels pending playback'
 test('Bengali skips the unsupported streaming model entirely', () => {
   const stream = startLiveSpeech({ language: 'bn', sampleRate: 16000 }, assert.fail);
   stream.close();
+});
+
+test('the final punctuated text reuses a prepared translation and waits for confirmation', async t => {
+  const { stream, result, translated, heard } = setup();
+  t.after(stream.close);
+  result('Yes I understand.', false);
+  assert.equal(translated.length, 1);
+  assert.equal(heard.length, 0);
+  result('Yes, I understand.', true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(translated.length, 1);
+  assert.equal(heard.length, 1);
 });
 
 test('an updated English hypothesis starts translating at the pause, before confirmation', async t => {

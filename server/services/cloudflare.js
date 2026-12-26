@@ -186,7 +186,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
       else {
         // After a false start allow one more preview with a longer pause threshold.
-        const threshold = previewAttempts === 0 ? 0.1 : 0.24;
+        const threshold = previewAttempts === 0 ? 0.08 : 0.16;
         if (language === 'bn' && !preview && previewAttempts < 2 && pending < 3 &&
             silence >= threshold * bytesPerSecond && voiced >= 0.4 * bytesPerSecond) {
           previewAttempts++;

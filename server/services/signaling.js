@@ -41,6 +41,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
     const caption = participant.caption;
     participant.caption = null;
     caption?.stream?.close();
+    caption?.decoder?.delete();
   }
 
   function finish(call, reason) {
@@ -366,17 +367,46 @@ function configureSignaling(io, { transcribe, translate, captions }) {
         caption.stream.close();
         return failure('Captions were stopped.');
       }
+      return { ok: true, opus: sampleRate === 16000 };
     });
+
+    // Negotiate compressed frames separately so older apps can still send PCM.
+    socket.on('caption-opus', (id, data) => {
+      const caption = active(id)?.me.caption;
+      if (!caption?.stream || caption.bytesPerMs !== 32 || typeof data !== 'string' ||
+          data.length < 4 || data.length > 1704 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) return;
+      if (!consumeCredit(caption, 1280)) return;
+      let pcm;
+      try {
+        if (!caption.decoder) {
+          const Opus = require('opusscript');
+          caption.decoder = new Opus(16000, 1, Opus.Application.VOIP);
+        }
+        pcm = caption.decoder.decode(Buffer.from(data, 'base64'));
+      } catch {
+        socket.emit('caption-use-pcm', { id });
+        return;
+      }
+      if (pcm.length !== 1280) {
+        socket.emit('caption-use-pcm', { id });
+        return;
+      }
+      caption.stream.write(pcm);
+    });
+
+    function consumeCredit(caption, bytes) {
+      const now = performance.now();
+      caption.credit = Math.min(caption.bytesPerMs * 2000, caption.credit + (now - caption.updatedAt) * caption.bytesPerMs * 1.2);
+      caption.updatedAt = now;
+      if (caption.credit < bytes) return false;
+      caption.credit -= bytes;
+      return true;
+    }
 
     socket.on('caption-audio', (id, frame) => {
       const caption = active(id)?.me.caption;
       if (!caption?.stream || !Buffer.isBuffer(frame) || frame.length % 2 || frame.length > 24000) return;
-      const now = performance.now();
-      // Allow two seconds of jitter while retaining the sustained per-stream rate limit.
-      caption.credit = Math.min(caption.bytesPerMs * 2000, caption.credit + (now - caption.updatedAt) * caption.bytesPerMs * 1.2);
-      caption.updatedAt = now;
-      if (caption.credit < frame.length) return;
-      caption.credit -= frame.length;
+      if (!frame.length || !consumeCredit(caption, frame.length)) return;
       caption.stream.write(frame);
     });
 

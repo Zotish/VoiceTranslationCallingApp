@@ -41,7 +41,7 @@ export function voiceOutput(onPlaying, onError) {
       cancel();
       finish(id, false);
     };
-    const duration = Math.max(12000, text.length * 170);
+    const duration = Math.max(20000, text.length * 200);
     active = { id, timer: setTimeout(timeout, duration) };
     onPlaying(true);
     try {

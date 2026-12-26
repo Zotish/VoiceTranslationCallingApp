@@ -136,15 +136,20 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   a.emit('call-connected', { id });
   b.emit('call-connected', { id });
 
-  assert.equal((await request(a, 'caption-start', { sampleRate: 16000 })).ok, true);
+  assert.equal((await request(a, 'caption-start', { sampleRate: 16000 })).opus, true);
   assert.equal((await request(b, 'caption-start', { sampleRate: 16000 })).ok, true);
   const receivedA = nextEvent(a, 'caption-text', event => !event.yours);
   const receivedB = nextEvent(b, 'caption-text', event => !event.yours);
-  a.emit('caption-audio', id, Buffer.alloc(3200));
+  const Opus = require('opusscript');
+  const encoder = new Opus(16000, 1, Opus.Application.VOIP);
+  const packet = encoder.encode(Buffer.alloc(1280), 640);
+  encoder.delete();
+  a.emit('caption-opus', id, packet.toString('base64'));
   b.emit('caption-audio', id, Buffer.alloc(3200));
   assert.equal((await receivedA).text, 'bn caption for English phrase');
   assert.equal((await receivedB).text, 'en caption for Bangla phrase');
   assert.equal(speechFrames.length, 2);
+  assert.equal(speechFrames.find(frame => frame.language === 'bn').bytes, 1280);
 
   const oldSocketId = b.id;
   const reconnected = nextEvent(b, 'connect');
