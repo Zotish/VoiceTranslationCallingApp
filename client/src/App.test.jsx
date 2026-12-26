@@ -1,4 +1,5 @@
 import React from 'react';
+import { gateSilence } from './services/captionCapture';
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -7,6 +8,19 @@ import { useCall } from './context/CallContext';
 import { voiceOutput } from './services/voiceOutput';
 
 vi.mock('./context/CallContext', () => ({ useCall: vi.fn() }));
+
+test('silent capture preserves speech edges and stops sending idle audio', () => {
+  const send = vi.fn();
+  const write = gateSilence(send);
+  const silence = new Int16Array(640).buffer;
+  const word = new Int16Array(640).fill(800).buffer;
+  for (let n = 0; n < 100; n++) write(silence);
+  expect(send).not.toHaveBeenCalled();
+  write(word);
+  expect(send).toHaveBeenNthCalledWith(6, word);
+  for (let n = 0; n < 100; n++) write(silence);
+  expect(send).toHaveBeenCalledTimes(28);
+});
 
 afterEach(() => {
   cleanup();

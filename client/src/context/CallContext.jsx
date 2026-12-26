@@ -158,7 +158,7 @@ export function CallProvider({ children }) {
     let capture;
     try {
       capture = createCaptionCapture(peerCall.stream, frame => {
-        if (session.sharing && connection.connected && connection.io.engine.writeBuffer.length < 30) {
+        if (session.sharing && connection.connected && connection.io.engine.writeBuffer.length < 100) {
           connection.emit('caption-audio', id, frame);
         }
       });

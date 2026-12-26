@@ -17,7 +17,10 @@ export function SocketProvider({ children }) {
 
   useEffect(() => {
     if (!token) return undefined;
-    const connection = io(getBackendUrl(), { auth: { token }, autoConnect: false, timeout: 8000 });
+    const connection = io(getBackendUrl(), {
+      auth: { token }, autoConnect: false, timeout: 8000,
+      transports: ['websocket', 'polling'], tryAllTransports: true
+    });
     connection.on('connect', () => setConnected(true));
     connection.on('disconnect', () => {
       setConnected(false);

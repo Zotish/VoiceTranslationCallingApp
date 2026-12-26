@@ -296,7 +296,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
       if (!canTranscribe(me.profile.language)) return failure('Voice translation is unavailable in your language.');
       if (me.caption || Date.now() - lastCaptionStart < 1500) return failure('Wait a moment and try again.');
       lastCaptionStart = Date.now();
-      const caption = { bytesPerMs: sampleRate * 2 / 1000, credit: sampleRate, updatedAt: performance.now(), pending: 0 };
+      const caption = { bytesPerMs: sampleRate * 2 / 1000, credit: sampleRate * 4, updatedAt: performance.now(), pending: 0 };
       me.caption = caption;
       const source = me.profile.language;
       const target = peer.profile.language;
@@ -372,7 +372,8 @@ function configureSignaling(io, { transcribe, translate, captions }) {
       const caption = active(id)?.me.caption;
       if (!caption?.stream || !Buffer.isBuffer(frame) || frame.length % 2 || frame.length > 24000) return;
       const now = performance.now();
-      caption.credit = Math.min(caption.bytesPerMs * 500, caption.credit + (now - caption.updatedAt) * caption.bytesPerMs * 1.2);
+      // Allow two seconds of jitter while retaining the sustained per-stream rate limit.
+      caption.credit = Math.min(caption.bytesPerMs * 2000, caption.credit + (now - caption.updatedAt) * caption.bytesPerMs * 1.2);
       caption.updatedAt = now;
       if (caption.credit < frame.length) return;
       caption.credit -= frame.length;
