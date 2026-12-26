@@ -304,7 +304,10 @@ function configureSignaling(io, { transcribe, translate, captions }) {
         caption.stream = await transcribe({
           language: source,
           sampleRate,
-          async onText(transcript) {
+          onWarning(message) {
+            if (me.caption === caption) socket.emit('caption-warning', { id, message });
+          },
+          async onText(transcript, signal) {
             if (me.caption !== caption || caption.pending >= 3) return;
             const original = transcript.slice(0, 1000);
             const sequence = ++call.sequence;
@@ -313,7 +316,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
             let translated = false;
             try {
               if (source !== target) {
-                text = await translate(original, source, target);
+                text = await translate(original, source, target, signal);
                 translated = true;
               }
             } catch (error) {
@@ -334,8 +337,11 @@ function configureSignaling(io, { transcribe, translate, captions }) {
           onError(error) {
             if (me.caption !== caption) return;
             stopCaption(me);
-            socket.emit('caption-error', { id, message: error?.code === 'QUOTA'
-              ? 'Free translation limit reached. Try later.' : 'Translation paused. Try turning it on again.' });
+            const reasons = {
+              QUOTA: 'Translation rate or quota limit reached. Try later.',
+              AUTH: 'The translation service needs a valid server API token.'
+            };
+            socket.emit('caption-error', { id, message: reasons[error?.code] || 'Translation paused. Try turning it on again.' });
           }
         });
       } catch {

@@ -6,7 +6,7 @@ test('silence is skipped, speech is sent as WAV and translated, then capture sto
   const calls = [];
   t.mock.method(global, 'fetch', async (url, options) => {
     calls.push([url, JSON.parse(options.body)]);
-    return Response.json({ success: true, result: calls.length === 1 ? { text: 'হ্যালো' } : { translated_text: 'Hello' } });
+    return Response.json({ success: true, result: calls.length === 1 ? { text: 'হ্যালো' } : { choices: [{ message: { content: 'Hello' } }] } });
   });
   let result;
   const stream = openStream({
@@ -17,10 +17,11 @@ test('silence is skipped, speech is sent as WAV and translated, then capture sto
   for (let i = 0; i < 44; i++) stream.write(Buffer.alloc(3200));
   assert.equal(calls.length, 0);
   for (let i = 0; i < 39; i++) stream.write(Buffer.alloc(3200, 10));
+  for (let i = 0; i < 7; i++) stream.write(Buffer.alloc(3200));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(result, 'Hello');
   assert.equal(Buffer.from(calls[0][1].audio, 'base64').toString('ascii', 0, 4), 'RIFF');
-  assert.deepEqual(calls[1][1], { text: 'হ্যালো', source_lang: 'bn', target_lang: 'en' });
+  assert.equal(calls[1][1].messages[1].content, 'হ্যালো');
   stream.close();
   for (let i = 0; i < 40; i++) stream.write(Buffer.alloc(3200, 10));
   assert.equal(calls.length, 2);
@@ -33,7 +34,43 @@ test('quota exhaustion stops transcription without paid fallback', async t => {
     language: 'en', sampleRate: 16000, onText: assert.fail, onError(error) { failure = error; }
   });
   for (let i = 0; i < 40; i++) stream.write(Buffer.alloc(3200, 10));
+  for (let i = 0; i < 7; i++) stream.write(Buffer.alloc(3200));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(failure.code, 'QUOTA');
   assert.equal(request.mock.callCount(), 1);
+});
+
+test('a gap in packet delivery and a short pause both preserve the phrase', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const request = t.mock.method(global, 'fetch', async () => Response.json({ success: true, result: { text: 'ok' } }));
+  const stream = openStream({ language: 'bn', sampleRate: 16000, onText() {}, onError: assert.fail });
+  const send = (n, byte) => {
+    for (let i = 0; i < n; i++) stream.write(Buffer.alloc(3200, byte));
+  };
+  send(25, 10);
+  t.mock.timers.tick(800);
+  send(5, 0);
+  send(18, 10);
+  send(7, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(request.mock.callCount(), 1);
+  const body = JSON.parse(request.mock.calls[0].arguments[1].body);
+  // After 5 seconds the first short pause ends the phrase, including all voiced frames.
+  assert.equal(Buffer.from(body.audio, 'base64').length, 44 + 50 * 3200);
+  stream.close();
+});
+
+test('a failed phrase does not stop the next one', async t => {
+  let attempts = 0;
+  t.mock.method(global, 'fetch', async () => ++attempts <= 2 ? new Response(null, { status: 503 })
+    : Response.json({ success: true, result: { text: 'recovered' } }));
+  const messages = [];
+  const stream = openStream({ language: 'en', sampleRate: 16000, onText: text => messages.push(text),
+    onError: assert.fail, onWarning: () => messages.push('missed') });
+  for (let phrase = 0; phrase < 2; phrase++) {
+    for (let i = 0; i < 12; i++) stream.write(Buffer.alloc(3200, i < 5 ? 10 : 0));
+  }
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.deepEqual(messages, ['missed', 'recovered']);
+  stream.close();
 });

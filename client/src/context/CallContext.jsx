@@ -40,6 +40,8 @@ export function CallProvider({ children }) {
   }, []);
 
   const stopCaptions = useCallback((session, message = '', notify = true) => {
+    clearTimeout(session.resumeTimer);
+    session.resumeTranslation = false;
     const capture = session.capture;
     session.capture = null;
     session.sharing = false;
@@ -145,13 +147,8 @@ export function CallProvider({ children }) {
     session.output.enqueue(session.lastTranslation);
   }
 
-  async function toggleTranslation() {
-    const session = current.current;
-    if (!session || !view?.captionsEnabled) return;
-    if (session.capture) {
-      stopCaptions(session);
-      return;
-    }
+  const startTranslation = useCallback(async session => {
+    if (current.current !== session || session.capture) return;
     const { peerCall, socket: connection } = session;
     const { id } = peerCall;
     if (!connection.connected) {
@@ -161,7 +158,9 @@ export function CallProvider({ children }) {
     let capture;
     try {
       capture = createCaptionCapture(peerCall.stream, frame => {
-        if (session.sharing && connection.connected) connection.volatile.emit('caption-audio', id, frame);
+        if (session.sharing && connection.connected && connection.io.engine.writeBuffer.length < 30) {
+          connection.emit('caption-audio', id, frame);
+        }
       });
       session.capture = capture;
       updateView(id, { captionStatus: 'starting', captionMessage: '' });
@@ -170,7 +169,7 @@ export function CallProvider({ children }) {
       await requestSignal(connection, 'caption-start', { id, sampleRate });
       if (session.capture !== capture) return;
       session.sharing = true;
-      updateView(id, { captionStatus: 'on' });
+      updateView(id, { captionStatus: 'on', captionMessage: '' });
     } catch (error) {
       if (current.current === session && capture && session.capture === capture) {
         stopCaptions(session, error.message);
@@ -178,6 +177,13 @@ export function CallProvider({ children }) {
         updateView(id, { captionStatus: 'off', captionMessage: error.message });
       }
     }
+  }, [stopCaptions, updateView]);
+
+  function toggleTranslation() {
+    const session = current.current;
+    if (!session || !view?.captionsEnabled) return;
+    if (session.capture || session.resumeTranslation) stopCaptions(session);
+    else startTranslation(session);
   }
 
   useEffect(() => {
@@ -210,6 +216,7 @@ export function CallProvider({ children }) {
       'caption-text': dispatch((peer, caption) => {
         const session = current.current;
         if (session?.peerCall !== peer) return;
+        if (caption.yours && session.sharing) updateView(peer.id, { captionMessage: '' });
         if (!caption.yours && caption.translated) {
           session.output ??= voiceOutput(
             playing => updateView(peer.id, { voicePlaying: playing }),
@@ -225,17 +232,29 @@ export function CallProvider({ children }) {
         setCaptions(previous => [...previous, caption]
           .sort((first, second) => first.sequence - second.sequence).slice(-50));
       }),
+      'caption-warning': dispatch((peer, { message }) => updateView(peer.id, { captionMessage: message })),
       'caption-error': dispatch((peer, { message }, session) => stopCaptions(session, message)),
       disconnect: () => {
         setIncoming(null);
         const session = current.current;
         if (!session) return;
         session.peerCall.signalingLost();
-        if (session.capture) stopCaptions(session, 'Translation paused. Enable it again when connected.', false);
+        if (session.capture || session.resumeTranslation) {
+          stopCaptions(session, 'Reconnecting translation...', false);
+          session.resumeTranslation = true;
+          updateView(session.peerCall.id, { captionStatus: 'starting' });
+        }
       },
       connect: () => {
         const session = current.current;
-        session?.peerCall.signalingRestored().catch(error => {
+        session?.peerCall.signalingRestored().then(() => {
+          if (!session.resumeTranslation || current.current !== session) return;
+          session.resumeTimer = setTimeout(() => {
+            if (!session.resumeTranslation || !socket.connected) return;
+            session.resumeTranslation = false;
+            startTranslation(session);
+          }, 1550);
+        }).catch(error => {
           if (current.current === session) finish(error.message);
         });
       }
@@ -246,7 +265,7 @@ export function CallProvider({ children }) {
       setIncoming(null);
       if (current.current?.socket === socket) finish('Call ended.', false);
     };
-  }, [finish, socket, stopCaptions, updateView]);
+  }, [finish, socket, startTranslation, stopCaptions, updateView]);
 
   return (
     <CallContext.Provider value={{
