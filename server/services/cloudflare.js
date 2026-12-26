@@ -91,7 +91,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
   let pending = 0;
   let delivery = Promise.resolve();
   let preview;
-  let attemptedPreview = false;
+  let previewAttempts = 0;
 
   function close() {
     clearTimeout(timer);
@@ -127,7 +127,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
     const phrase = voiced >= sampleRate * 0.3 ? samples() : null;
     const early = preview;
     preview = null;
-    attemptedPreview = false;
+    previewAttempts = 0;
     chunks = [];
     bytes = voiced = silence = 0;
     if (!phrase || signal.aborted) return;
@@ -173,7 +173,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
         silence = 0;
       } else if (!bytes) {
         lead.push(frame);
-        if (lead.length > 2) lead.shift();
+        if (lead.length > Math.min(10, Math.ceil(bytesPerSecond * 0.2 / frame.length))) lead.shift();
         return;
       } else {
         silence += frame.length;
@@ -185,10 +185,11 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       const shortPause = bytes >= bytesPerSecond * 3.5 && silence >= bytesPerSecond * 0.2;
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
       else {
-        // Start one request during the confirmation window, keeping the full pause guard.
-        if (language === 'bn' && !attemptedPreview && pending < 3 &&
-            silence >= 0.18 * bytesPerSecond && voiced >= 0.8 * bytesPerSecond) {
-          attemptedPreview = true;
+        // After a false start allow one more preview with a longer pause threshold.
+        const threshold = previewAttempts === 0 ? 0.1 : 0.24;
+        if (language === 'bn' && !preview && previewAttempts < 2 && pending < 3 &&
+            silence >= threshold * bytesPerSecond && voiced >= 0.4 * bytesPerSecond) {
+          previewAttempts++;
           const early = new AbortController();
           preview = { controller: early, task: recognize(samples(), AbortSignal.any([signal, early.signal])) };
         }

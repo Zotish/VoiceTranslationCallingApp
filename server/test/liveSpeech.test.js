@@ -57,3 +57,19 @@ test('Bengali skips the unsupported streaming model entirely', () => {
   const stream = startLiveSpeech({ language: 'bn', sampleRate: 16000 }, assert.fail);
   stream.close();
 });
+
+test('an updated English hypothesis starts translating at the pause, before confirmation', async t => {
+  const { stream, result, heard, translated } = setup();
+  t.after(stream.close);
+  stream.write(Buffer.alloc(1280, 10));
+  stream.write(Buffer.alloc(1280));
+  stream.write(Buffer.alloc(1280));
+  result('Please call', false);
+  result('Please call tomorrow', false);
+  assert.deepEqual(translated, ['Please call', 'Please call tomorrow']);
+  assert.deepEqual(heard, []);
+  result('Please call tomorrow.', true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(translated.length, 2);
+  assert.deepEqual(heard, ['Please call tomorrow']);
+});

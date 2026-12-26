@@ -4,7 +4,7 @@ const { openStream } = require('./cloudflare');
 function connect(language, sampleRate) {
   const params = new URLSearchParams({
     language, encoding: 'linear16', sample_rate: String(sampleRate),
-    channels: '1', interim_results: 'true', endpointing: '250', punctuate: 'true'
+    channels: '1', interim_results: 'true', endpointing: '150', punctuate: 'true'
   });
   const url = 'wss://api.cloudflare.com/client/v4/accounts/' + process.env.CLOUDFLARE_ACCOUNT_ID +
     '/ai/run/@cf/deepgram/nova-3?' + params;
@@ -29,7 +29,7 @@ function startLiveSpeech(options, dial = connect) {
   let sent = 0;
   let quiet = 0;
   let watchdog;
-  let speculative;
+  const predictions = new Map();
   let interim = '';
   let predictionTimer;
   let delivery = Promise.resolve();
@@ -82,8 +82,12 @@ function startLiveSpeech(options, dial = connect) {
 
   const normalize = text => text.toLowerCase().replace(/[.!।,]+$/u, '').trim();
   function predict() {
-    if (!interim || speculative || signal.aborted || fallback || pending >= 3) return;
-    speculative = { key: normalize(interim), task: prepare(interim) };
+    if (!interim || signal.aborted || fallback || pending >= 3) return;
+    const key = normalize(interim);
+    if (predictions.has(key) || predictions.size >= 2) return;
+    // Reserve the second request for the newest hypothesis at a speech boundary.
+    if (predictions.size && quiet < bytesPerSecond * 0.08) return;
+    predictions.set(key, prepare(interim));
   }
   socket.on('message', raw => {
     if (signal.aborted || fallback) return;
@@ -93,12 +97,12 @@ function startLiveSpeech(options, dial = connect) {
     const text = packet.channel?.alternatives?.[0]?.transcript?.trim().slice(0, 1000);
     if (!text || packet.type !== 'Results') return;
     if (!packet.is_final) {
-      // Speculate once, and only speak a result confirmed by the final transcript.
-      if (!speculative && text.length >= 10 && text !== interim) {
+      // Speak only a hypothesis confirmed by the final transcript.
+      if (text !== interim) {
         interim = text;
         clearTimeout(predictionTimer);
-        if (quiet >= bytesPerSecond * 0.1) predict();
-        else predictionTimer = setTimeout(predict, 220);
+        if (quiet >= bytesPerSecond * 0.08) predict();
+        else if (text.length >= 10) predictionTimer = setTimeout(predict, 140);
       }
       return;
     }
@@ -112,12 +116,12 @@ function startLiveSpeech(options, dial = connect) {
     clearTimeout(watchdog);
     buffer = [];
     sent = 0;
-    const prediction = speculative;
-    speculative = null;
+    const prediction = predictions.get(normalize(text));
+    predictions.clear();
     if (pending >= 3) return onWarning('Translation is catching up. Please repeat.');
     const start = performance.now();
     const gap = Math.round(start - lastVoice);
-    const task = prediction?.key === normalize(text) ? prediction.task : prepare(text);
+    const task = prediction ?? prepare(text);
     pending++;
     delivery = delivery.then(async () => {
       const { value, error } = await task;
@@ -154,11 +158,11 @@ function startLiveSpeech(options, dial = connect) {
         watchdog = setTimeout(() => switchToBatch('no final transcript'), 2600);
       } else if (!sent || quiet >= bytesPerSecond * 0.8) {
         lead.push(frame);
-        if (lead.length > 2) lead.shift();
+        if (lead.length > Math.min(10, Math.ceil(bytesPerSecond * 0.2 / frame.length))) lead.shift();
         return;
       } else {
         quiet += frame.length;
-        if (quiet >= bytesPerSecond * 0.1) predict();
+        if (quiet >= bytesPerSecond * 0.08) predict();
       }
       for (const part of [...lead, frame]) {
         buffer.push(part);
