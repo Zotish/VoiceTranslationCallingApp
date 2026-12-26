@@ -61,16 +61,35 @@ test('a gap in packet delivery and a short pause both preserve the phrase', asyn
 });
 
 test('a failed phrase does not stop the next one', async t => {
-  let attempts = 0;
-  t.mock.method(global, 'fetch', async () => ++attempts <= 2 ? new Response(null, { status: 503 })
+  t.mock.method(global, 'fetch', async (url, options) =>
+    Buffer.from(JSON.parse(options.body).audio, 'base64')[44] === 10 ? new Response(null, { status: 503 })
     : Response.json({ success: true, result: { text: 'recovered' } }));
   const messages = [];
   const stream = openStream({ language: 'en', sampleRate: 16000, onText: text => messages.push(text),
     onError: assert.fail, onWarning: () => messages.push('missed') });
   for (let phrase = 0; phrase < 2; phrase++) {
-    for (let i = 0; i < 12; i++) stream.write(Buffer.alloc(3200, i < 5 ? 10 : 0));
+    for (let i = 0; i < 10; i++) stream.write(Buffer.alloc(3200, i < 5 ? 10 + phrase : 0));
   }
   await new Promise(resolve => setTimeout(resolve, 500));
   assert.deepEqual(messages, ['missed', 'recovered']);
+  stream.close();
+});
+
+test('overlapping recognition preserves the order of replies', async t => {
+  const requests = [];
+  t.mock.method(global, 'fetch', () => new Promise(resolve => requests.push(text =>
+    resolve(Response.json({ success: true, result: { text } })))));
+  const messages = [];
+  const stream = openStream({ language: 'bn', sampleRate: 16000, onText: text => messages.push(text), onError: assert.fail });
+  for (let phrase = 0; phrase < 2; phrase++) {
+    for (let i = 0; i < 12; i++) stream.write(Buffer.alloc(3200, i < 5 ? 10 : 0));
+  }
+  assert.equal(requests.length, 2);
+  requests[1]('second');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages, []);
+  requests[0]('first');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages, ['first', 'second']);
   stream.close();
 });

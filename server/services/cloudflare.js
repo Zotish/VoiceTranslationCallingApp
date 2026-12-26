@@ -90,7 +90,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
   const bytesPerSecond = sampleRate * 2;
   let timer;
   let pending = 0;
-  let chain = Promise.resolve();
+  let delivery = Promise.resolve();
 
   function close() {
     clearTimeout(timer);
@@ -110,12 +110,14 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       return;
     }
     pending++;
-    chain = chain.then(async () => {
-      if (signal.aborted) return;
-      const result = await infer('openai/whisper-large-v3-turbo', {
-        audio: wav(phrase, sampleRate), language, task: 'transcribe',
-        ...(language === 'bn' ? { initial_prompt: 'বাংলাদেশের কথ্য বাংলা ভাষায় ফোনে কথোপকথন।' } : {})
-      }, signal);
+    // Start recognition immediately, but deliver in speech order even after retries.
+    const recognition = infer('openai/whisper-large-v3-turbo', {
+      audio: wav(phrase, sampleRate), language, task: 'transcribe',
+      ...(language === 'bn' ? { initial_prompt: 'বাংলাদেশের কথ্য বাংলা ভাষায় ফোনে কথোপকথন।' } : {})
+    }, signal).then(result => ({ result }), error => ({ error }));
+    delivery = delivery.then(async () => {
+      const { result, error } = await recognition;
+      if (error) throw error;
       if (!signal.aborted && result.text?.trim()) await onText(result.text.trim(), signal);
     }).catch(error => {
       if (!signal.aborted) {
@@ -154,7 +156,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       chunks.push(frame);
       bytes += frame.length;
       clearTimeout(timer);
-      const pause = silence >= bytesPerSecond * 0.7;
+      const pause = silence >= bytesPerSecond * (language === 'bn' ? 0.65 : 0.5);
       const shortPause = bytes >= bytesPerSecond * 5 && silence >= bytesPerSecond * 0.2;
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
       else timer = setTimeout(flush, 2000);
