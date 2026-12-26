@@ -60,7 +60,7 @@ test('a gap in packet delivery and a short pause both preserve the phrase', asyn
     for (let i = 0; i < n; i++) stream.write(Buffer.alloc(3200, byte));
   };
   send(25, 10);
-  t.mock.timers.tick(800);
+  t.mock.timers.tick(3500);
   send(5, 0);
   send(18, 10);
   send(7, 0);

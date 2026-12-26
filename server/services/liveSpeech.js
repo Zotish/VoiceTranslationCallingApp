@@ -116,6 +116,7 @@ function startLiveSpeech(options, dial = connect) {
     clearTimeout(predictionTimer);
     interim = '';
     clearTimeout(watchdog);
+    watchdog = null;
     buffer = [];
     sent = 0;
     const prediction = predictions.get(normalize(text));
@@ -160,7 +161,7 @@ function startLiveSpeech(options, dial = connect) {
         lastVoice = performance.now();
         quiet = 0;
         clearTimeout(watchdog);
-        watchdog = setTimeout(() => switchToBatch('no final transcript'), 2600);
+        watchdog = null;
       } else if (!sent || quiet >= bytesPerSecond * 0.8) {
         lead.push(frame);
         if (lead.length > Math.min(10, Math.ceil(bytesPerSecond * 0.2 / frame.length))) lead.shift();
@@ -168,6 +169,11 @@ function startLiveSpeech(options, dial = connect) {
       } else {
         quiet += frame.length;
         if (quiet >= bytesPerSecond * 0.08) predict();
+        // Start the timeout only after the recognizer has received a real pause.
+        // Packet stalls during speech must not make us replay a partial sentence.
+        if (quiet >= bytesPerSecond * 0.32 && !watchdog) {
+          watchdog = setTimeout(() => switchToBatch('no final transcript'), 1700);
+        }
       }
       for (const part of [...lead, frame]) {
         buffer.push(part);

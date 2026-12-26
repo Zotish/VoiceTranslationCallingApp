@@ -58,6 +58,21 @@ test('Bengali skips the unsupported streaming model entirely', () => {
   stream.close();
 });
 
+test('slow network delivery alone does not switch speech models', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { socket, stream, result, heard } = setup();
+  t.after(stream.close);
+  stream.write(Buffer.alloc(1280, 10));
+  t.mock.timers.tick(4000);
+  assert.equal(socket.readyState, 1);
+  for (let n = 0; n < 8; n++) stream.write(Buffer.alloc(1280));
+  result('Complete sentence', true);
+  t.mock.timers.tick(2000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, ['Complete sentence']);
+  assert.equal(socket.readyState, 1);
+});
+
 test('the final punctuated text reuses a prepared translation and waits for confirmation', async t => {
   const { stream, result, translated, heard } = setup();
   t.after(stream.close);

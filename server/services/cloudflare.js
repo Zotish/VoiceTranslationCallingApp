@@ -43,7 +43,7 @@ async function translate(text, source, target, signal) {
     try {
       const result = await infer('meta/llama-3.3-70b-instruct-fp8-fast', {
         messages: [
-          { role: 'system', content: 'Translate spoken ' + direction + '. Resolve phonetic spelling errors. Preserve questions and names. Never answer the speaker. Output only the translation.' },
+          { role: 'system', content: 'Translate spoken ' + direction + '. Correct transcription errors from context. Do not invent names, speakers, or facts. Preserve questions. Never answer the speaker. Output only the translation.' },
           { role: 'user', content: text }
         ],
         temperature: 0,
@@ -181,7 +181,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       chunks.push(frame);
       bytes += frame.length;
       clearTimeout(timer);
-      const pause = silence >= bytesPerSecond * (language === 'bn' ? 0.55 : 0.35);
+      const pause = silence >= bytesPerSecond * (language === 'bn' ? 0.55 : 0.45);
       const shortPause = bytes >= bytesPerSecond * 3.5 && silence >= bytesPerSecond * 0.2;
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
       else {
@@ -193,7 +193,9 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
           const early = new AbortController();
           preview = { controller: early, task: recognize(samples(), AbortSignal.any([signal, early.signal])) };
         }
-        timer = setTimeout(flush, 2000);
+        // Use the PCM pause above for normal delivery. A missing network packet
+        // is not a sentence boundary. Bound memory for a stalled or muted sender.
+        timer = setTimeout(flush, 6000);
       }
     }
   };
