@@ -88,6 +88,11 @@ function createServer({ transcribe, translate, captionsEnabled } = {}) {
     next();
   });
   app.use(express.json({ limit: '16kb' }));
+  const releases = path.join(__dirname, 'android-release');
+  app.get('/api/android/latest', (req, res) => res.sendFile(path.join(releases, 'latest.json')));
+  app.get('/api/android/download', (req, res) => {
+    res.download(path.join(releases, 'VoiceTranslate.apk'), 'VoiceTranslate.apk');
+  });
   app.get('/api/health', (req, res) => {
     const ready = mongoose.connection.readyState === 1;
     res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', service: 'VoiceTranslate', protocol: 1 });

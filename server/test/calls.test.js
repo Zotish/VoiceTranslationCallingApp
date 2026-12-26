@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { createHmac, randomUUID } = require('node:crypto');
+const { createHash, createHmac, randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const test = require('node:test');
 const mongoose = require('mongoose');
@@ -73,6 +73,11 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   const base = 'http://127.0.0.1:' + app.server.address().port;
+  const release = await (await fetch(base + '/api/android/latest')).json();
+  const apk = await fetch(base + '/api/android/download');
+  assert.equal(apk.status, 200);
+  assert.ok(release.versionCode > 5);
+  assert.equal(createHash('sha256').update(Buffer.from(await apk.arrayBuffer())).digest('hex'), release.sha256);
 
   async function api(path, { token, data } = {}) {
     const response = await fetch(base + '/api' + path, {

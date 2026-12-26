@@ -13,8 +13,6 @@ import Contacts from './pages/Contacts';
 import Call from './pages/Call';
 import Settings from './pages/Settings';
 import './App.css';
-import { androidClient, getBackendUrl } from './services/api';
-import ServerSetup from './pages/ServerSetup';
 
 function SignedInRoutes() {
   const { call } = useCall();
@@ -68,6 +66,5 @@ function AppRoutes() {
 }
 
 export default function App() {
-  if (androidClient && !getBackendUrl()) return <ServerSetup />;
   return <BrowserRouter><AuthProvider><AppRoutes /></AuthProvider></BrowserRouter>;
 }

@@ -38,11 +38,12 @@ async function infer(model, input, signal, timeoutMs = 3200, attempts = 1) {
 }
 
 async function translate(text, source, target, signal) {
-  if (source === 'bn' && target === 'en') {
+  if ((source === 'bn' && target === 'en') || (source === 'en' && target === 'bn')) {
+    const direction = source === 'bn' ? 'Bengali into natural English' : 'English into Bengali using Bengali script';
     try {
       const result = await infer('meta/llama-3.3-70b-instruct-fp8-fast', {
         messages: [
-          { role: 'system', content: 'Translate spoken Bengali into natural English. Resolve phonetic spelling errors. Preserve questions and names. Never answer the speaker. Output only the translation.' },
+          { role: 'system', content: 'Translate spoken ' + direction + '. Resolve phonetic spelling errors. Preserve questions and names. Never answer the speaker. Output only the translation.' },
           { role: 'user', content: text }
         ],
         temperature: 0,
@@ -55,7 +56,7 @@ async function translate(text, source, target, signal) {
       if (signal?.aborted || ['QUOTA', 'AUTH'].includes(error.code)) throw error;
     }
   }
-  const result = await infer('meta/m2m100-1.2b', { text, source_lang: source, target_lang: target }, signal);
+  const result = await infer('meta/m2m100-1.2b', { text, source_lang: source, target_lang: target }, signal, 4000, 2);
   if (!result.translated_text?.trim()) throw new Error('Missing translation');
   return result.translated_text.trim();
 }

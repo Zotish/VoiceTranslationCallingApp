@@ -27,6 +27,18 @@ test('silence is skipped, speech is sent as WAV and translated, then capture sto
   assert.equal(calls.length, 2);
 });
 
+test('a fast translation timeout uses the alternative model', async t => {
+  const urls = [];
+  t.mock.method(global, 'fetch', async url => {
+    urls.push(url);
+    if (urls.length === 1) throw new DOMException('late', 'TimeoutError');
+    return Response.json({ success: true, result: { translated_text: 'ধন্যবাদ' } });
+  });
+  assert.equal(await translate('Thanks', 'en', 'bn'), 'ধন্যবাদ');
+  assert.equal(urls.length, 2);
+  assert.match(urls[1], /m2m100/);
+});
+
 test('quota exhaustion stops transcription without paid fallback', async t => {
   const request = t.mock.method(global, 'fetch', async () => new Response(null, { status: 429 }));
   let failure;

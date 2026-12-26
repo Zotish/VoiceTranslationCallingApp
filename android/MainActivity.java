@@ -19,6 +19,7 @@ public final class MainActivity extends Activity {
     private PermissionRequest pending;
     private TextToSpeech speech;
     private boolean ready;
+    private AppUpdates updates;
 
     private void result(String id, boolean success) {
         if (id == null || !id.matches("[0-9]+")) return;
@@ -59,6 +60,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        updates = new AppUpdates(this);
         browser = new WebView(this);
         browser.setBackgroundColor(0xfffafcf9);
         browser.setFitsSystemWindows(true);
@@ -79,6 +81,9 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setMediaPlaybackRequiresUserGesture(false);
         browser.setWebViewClient(new WebViewClient() {
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                updates.setInCall("/call".equals(Uri.parse(url).getPath()));
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !local(request.getUrl());
             }
@@ -139,7 +144,23 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        updates.resume();
+    }
+
+    @Override protected void onPause() {
+        updates.pause();
+        super.onPause();
+    }
+
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        updates.permissionResult(request);
+    }
+
     @Override protected void onDestroy() {
+        updates.close();
         if (pending != null) pending.deny();
         speech.stop();
         speech.shutdown();

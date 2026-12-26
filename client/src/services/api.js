@@ -1,11 +1,8 @@
 import axios from 'axios';
 
-export const androidClient = window.location.origin === 'https://appassets.androidplatform.net';
-
 export function getBackendUrl() {
   const configured = import.meta.env.REACT_APP_BACKEND_URL?.trim().replace(/\/+$/, '');
   if (configured) return configured;
-  if (androidClient) return localStorage.getItem('serverOrigin');
   const { hostname, origin } = window.location;
   return hostname === 'localhost' || hostname === '127.0.0.1'
     ? 'http://' + hostname + ':5000'
