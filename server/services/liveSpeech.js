@@ -1,0 +1,162 @@
+const WebSocket = require('ws');
+const { openStream } = require('./cloudflare');
+
+function connect(language, sampleRate) {
+  const params = new URLSearchParams({
+    language, encoding: 'linear16', sample_rate: String(sampleRate),
+    channels: '1', interim_results: 'true', endpointing: '250', punctuate: 'true'
+  });
+  const url = 'wss://api.cloudflare.com/client/v4/accounts/' + process.env.CLOUDFLARE_ACCOUNT_ID +
+    '/ai/run/@cf/deepgram/nova-3?' + params;
+  return new WebSocket(url, {
+    headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN },
+    handshakeTimeout: 3000,
+    maxPayload: 256 * 1024
+  });
+}
+
+function startLiveSpeech(options, dial = connect) {
+  const { language, sampleRate, onText, onError, onWarning, prepareTranslation } = options;
+  if (!['bn', 'en'].includes(language) || process.env.STREAM_SPEECH === 'false') return openStream(options);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const socket = dial(language, sampleRate);
+  const bytesPerSecond = sampleRate * 2;
+  let fallback;
+  let lead = [];
+  let buffer = [];
+  let sent = 0;
+  let quiet = 0;
+  let watchdog;
+  let speculative;
+  let delivery = Promise.resolve();
+  let pending = 0;
+  let lastFinal = -1;
+  let lastVoice = 0;
+  const heartbeat = setInterval(() => {
+    if (socket.readyState === WebSocket.OPEN && !socket.bufferedAmount) {
+      socket.send(JSON.stringify({ type: 'KeepAlive' }));
+    }
+  }, 4000);
+
+  function disconnect() {
+    clearInterval(heartbeat);
+    clearTimeout(watchdog);
+    if (socket.readyState <= WebSocket.OPEN) socket.close();
+  }
+
+  function close() {
+    controller.abort();
+    disconnect();
+    fallback?.close();
+    buffer = [];
+    lead = [];
+  }
+
+  function fail(error) {
+    if (signal.aborted) return;
+    if (error.code === 'AUTH' || error.code === 'QUOTA') {
+      close();
+      onError(error);
+    } else {
+      onWarning('Missed a phrase. Please repeat.');
+    }
+  }
+
+  function switchToBatch(reason) {
+    if (signal.aborted || fallback) return;
+    console.warn('Speech stream fallback', language, reason);
+    fallback = openStream(options);
+    disconnect();
+    for (const frame of buffer) fallback.write(frame);
+    buffer = [];
+  }
+
+  function prepare(text) {
+    return prepareTranslation(text, signal).then(value => ({ value }), error => ({ error }));
+  }
+
+  const normalize = text => text.toLowerCase().replace(/[.!?।,]+$/u, '').trim();
+  socket.on('message', raw => {
+    if (signal.aborted || fallback) return;
+    let packet;
+    try { packet = JSON.parse(raw.toString()); } catch { return; }
+    if (packet.type === 'Error' || packet.errors) return switchToBatch('provider error');
+    const text = packet.channel?.alternatives?.[0]?.transcript?.trim().slice(0, 1000);
+    if (!text || packet.type !== 'Results') return;
+    if (!packet.is_final) {
+      // Speculate once, and only speak a result confirmed by the final transcript.
+      if (!speculative && text.length >= 10 && quiet >= bytesPerSecond * 0.1) {
+        speculative = { key: normalize(text), task: prepare(text) };
+      }
+      return;
+    }
+    const end = packet.start + packet.duration;
+    if (Number.isFinite(end)) {
+      if (end <= lastFinal) return;
+      lastFinal = end;
+    }
+    clearTimeout(watchdog);
+    buffer = [];
+    sent = 0;
+    const prediction = speculative;
+    speculative = null;
+    if (pending >= 3) return onWarning('Translation is catching up. Please repeat.');
+    const start = performance.now();
+    const gap = Math.round(start - lastVoice);
+    const task = prediction?.key === normalize(text) ? prediction.task : prepare(text);
+    pending++;
+    delivery = delivery.then(async () => {
+      const { value, error } = await task;
+      if (signal.aborted) return;
+      if (error) throw error;
+      console.info('Stream timing (ms)', language, gap, Math.round(performance.now() - start));
+      await onText(text, signal, value);
+    }).catch(fail).finally(() => { pending--; });
+  });
+
+  socket.on('unexpected-response', (request, response) => {
+    response.resume();
+    if (response.statusCode === 429) return fail({ code: 'QUOTA' });
+    switchToBatch(response.statusCode);
+  });
+  socket.on('error', () => switchToBatch('network'));
+  socket.on('close', () => switchToBatch('closed'));
+  socket.on('open', () => {
+    if (signal.aborted || fallback) return;
+    for (const frame of buffer) socket.send(frame);
+  });
+
+  return {
+    close,
+    write(frame) {
+      if (signal.aborted || !frame.length) return;
+      if (fallback) return fallback.write(frame);
+      let energy = 0;
+      for (let i = 0; i < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
+      if (energy > 180 ** 2 * frame.length / 2) {
+        lastVoice = performance.now();
+        quiet = 0;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => switchToBatch('no final transcript'), 2600);
+      } else if (!sent || quiet >= bytesPerSecond * 0.8) {
+        lead.push(frame);
+        if (lead.length > 2) lead.shift();
+        return;
+      } else {
+        quiet += frame.length;
+      }
+      for (const part of [...lead, frame]) {
+        buffer.push(part);
+        sent += part.length;
+        if (socket.readyState === WebSocket.OPEN) socket.send(part);
+      }
+      lead = [];
+      if (sent > bytesPerSecond * 10 || buffer.length > 300 || socket.bufferedAmount > bytesPerSecond * 2) {
+        switchToBatch('stream backlog');
+      }
+    }
+  };
+}
+
+module.exports = { startLiveSpeech };

@@ -1,0 +1,54 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { startLiveSpeech } = require('../services/liveSpeech');
+
+function setup() {
+  const socket = new EventEmitter();
+  const frames = [];
+  const heard = [];
+  const translated = [];
+  socket.readyState = 1;
+  socket.send = data => frames.push(data);
+  socket.close = () => { socket.readyState = 3; };
+  const stream = startLiveSpeech({
+    language: 'bn', sampleRate: 16000, onError: assert.fail, onWarning: assert.fail,
+    prepareTranslation: async text => { translated.push(text); return { text }; },
+    onText: (text, signal, result) => heard.push(result.text)
+  }, () => socket);
+  const result = (text, final) => socket.emit('message', JSON.stringify({
+    type: 'Results', is_final: final, start: 0, duration: 2,
+    channel: { alternatives: [{ transcript: text }] }
+  }));
+  return { stream, result, frames, heard, translated, socket };
+}
+
+test('stream sends speech immediately, trims idle silence and only plays confirmed text once', async t => {
+  const { stream, result, frames, heard, translated } = setup();
+  t.after(stream.close);
+  const silence = Buffer.alloc(3200);
+  for (let i = 0; i < 40; i++) stream.write(silence);
+  assert.equal(frames.length, 0);
+  stream.write(Buffer.alloc(3200, 10));
+  assert.equal(frames.length, 3);
+  stream.write(silence);
+  result('তোমার দিন কেমন গেল', false);
+  assert.equal(heard.length, 0);
+  result('তোমার দিন কেমন গেল', true);
+  result('তোমার দিন কেমন গেল', true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(translated.length, 1);
+  assert.deepEqual(heard, translated);
+});
+
+test('revised speech replaces interim text and closing cancels pending playback', async () => {
+  const { stream, result, heard, socket } = setup();
+  stream.write(Buffer.alloc(3200, 10));
+  stream.write(Buffer.alloc(3200));
+  result('তোমার দিন কেমন', false);
+  result('তোমার দিন কেমন গেল?', true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(heard, ['তোমার দিন কেমন গেল?']);
+  stream.close();
+  assert.equal(socket.readyState, 3);
+});

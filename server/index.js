@@ -14,6 +14,7 @@ const { translateText } = require('./services/translation');
 const { openSpeechStream } = require('./services/captions');
 const { turnConfig } = require('./services/ice');
 const cloudflare = require('./services/cloudflare');
+const { startLiveSpeech } = require('./services/liveSpeech');
 const freeMvp = process.env.FREE_MVP === 'true';
 
 const localOrigins = [3000, 3001, 4173].flatMap(port =>
@@ -131,7 +132,7 @@ function createServer({ transcribe, translate, captionsEnabled } = {}) {
   });
 
   const shutdownCalls = configureSignaling(io, {
-    transcribe: transcribe ?? (freeMvp ? cloudflare.openStream : openSpeechStream),
+    transcribe: transcribe ?? (freeMvp ? startLiveSpeech : openSpeechStream),
     translate: translate ?? (freeMvp ? cloudflare.translate : translateText),
     captions
   });
