@@ -68,7 +68,23 @@ test('a gap in packet delivery and a short pause both preserve the phrase', asyn
   assert.equal(request.mock.callCount(), 1);
   const body = JSON.parse(request.mock.calls[0].arguments[1].body);
   // The first short pause after sustained speech ends the phrase.
-  assert.equal(Buffer.from(body.audio, 'base64').length, 44 + 50 * 3200);
+  assert.equal(Buffer.from(body.audio, 'base64').length, 44 + 49 * 3200);
+  stream.close();
+});
+
+test('recognition retries a timeout once and delivers the phrase only once', async t => {
+  let attempts = 0;
+  t.mock.method(global, 'fetch', async () => {
+    if (++attempts === 1) throw new DOMException('late', 'TimeoutError');
+    return Response.json({ success: true, result: { text: 'hello' } });
+  });
+  const messages = [];
+  const stream = openStream({ language: 'en', sampleRate: 16000,
+    onText: text => messages.push(text), onError: assert.fail, onWarning: assert.fail });
+  for (let i = 0; i < 10; i++) stream.write(Buffer.alloc(3200, i < 5 ? 10 : 0));
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.deepEqual(messages, ['hello']);
+  assert.equal(attempts, 2);
   stream.close();
 });
 

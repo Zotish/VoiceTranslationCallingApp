@@ -15,8 +15,8 @@ export function voiceOutput(onPlaying, onError) {
     active = null;
     onPlaying(false);
     if (!ok) {
-      queue.length = 0;
       onError();
+      playNext();
       return;
     }
     playNext();
@@ -36,10 +36,13 @@ export function voiceOutput(onPlaying, onError) {
     const { text, target } = queue.shift();
     const lang = locales[target] || target;
     const id = ++nextId;
-    active = { id, timer: setTimeout(() => {
-      finish(id, false);
+    const timeout = () => {
+      if (closed || active?.id !== id) return;
       cancel();
-    }, Math.max(12000, text.length * 170)) };
+      finish(id, false);
+    };
+    const duration = Math.max(12000, text.length * 170);
+    active = { id, timer: setTimeout(timeout, duration) };
     onPlaying(true);
     try {
       if (native) {
@@ -54,6 +57,11 @@ export function voiceOutput(onPlaying, onError) {
       if (voice) utterance.voice = voice;
       else if (voices.length) return finish(id, false);
       active.utterance = utterance;
+      utterance.onstart = () => {
+        if (active?.id !== id) return;
+        clearTimeout(active.timer);
+        active.timer = setTimeout(timeout, duration);
+      };
       utterance.onend = () => finish(id, true);
       utterance.onerror = () => finish(id, false);
       synth.speak(utterance);

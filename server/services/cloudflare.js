@@ -31,7 +31,7 @@ async function infer(model, input, signal, timeoutMs = 3200, attempts = 1) {
       if (signal?.aborted) throw error;
       const status = error.status;
       console.warn('Speech provider failure', { model, attempt, status: status || error.name });
-      if (attempt >= attempts || error.name === 'TimeoutError' || (status && status < 500 && status !== 408)) throw error;
+      if (attempt >= attempts || (status && status < 500 && status !== 408)) throw error;
       await delay(120, undefined, { signal });
     }
   }
@@ -100,7 +100,9 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
 
   function flush() {
     clearTimeout(timer);
-    const phrase = voiced >= sampleRate * 0.3 ? Buffer.concat(chunks) : null;
+    // Keep only 100ms of trailing silence after detecting a pause.
+    const trim = Math.max(0, silence - Math.floor(sampleRate / 10) * 2);
+    const phrase = voiced >= sampleRate * 0.3 ? Buffer.concat(chunks, bytes - trim) : null;
     chunks = [];
     bytes = voiced = silence = 0;
     if (!phrase || signal.aborted) return;
@@ -155,7 +157,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
         silence = 0;
       } else if (!bytes) {
         lead.push(frame);
-        if (lead.length > 3) lead.shift();
+        if (lead.length > 2) lead.shift();
         return;
       } else {
         silence += frame.length;
