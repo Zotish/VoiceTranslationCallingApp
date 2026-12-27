@@ -34,7 +34,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function show(fields) {
-  const actions = { toggleTranslation: vi.fn(), useOriginalVoice: vi.fn() };
+  const actions = { toggleTranslation: vi.fn(), useOriginalVoice: vi.fn(), decideReview: vi.fn() };
   useCall.mockReturnValue({
     ...actions, captions: [],
     call: { id: 'test', startedAt: Date.now(), phase: 'connected', source: 'bn',
@@ -46,6 +46,15 @@ function show(fields) {
 }
 
 const click = name => fireEvent.click(screen.getByRole('button', { name }));
+
+test('an unconfirmed name stays private until the speaker chooses', () => {
+  const { decideReview } = show({ review: 'Send it to London.', translationOnly: true, captionStatus: 'on' });
+  expect(decideReview).not.toHaveBeenCalled();
+  click('Discard');
+  expect(decideReview).toHaveBeenCalledExactlyOnceWith(false);
+  click('Send voice');
+  expect(decideReview).toHaveBeenLastCalledWith(true);
+});
 
 test('unsupported Bangla offers consent before online processing even during ICE recovery', () => {
   const { toggleTranslation, useOriginalVoice } = show({ offlineUnavailable: true, phase: 'reconnecting' });

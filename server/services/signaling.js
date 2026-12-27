@@ -7,6 +7,7 @@ const { canTranscribe } = require('./captions');
 const { isSupportedLanguage } = require('./translation');
 const { backupBudget } = require('./backupBudget');
 const { speechBudget, speechAllowance } = require('./speechBudget');
+const { needsReview } = require('./bangla');
 
 const RING_TIMEOUT_MS = 35000;
 const SIGNAL_TIMEOUT_MS = 15000;
@@ -396,7 +397,7 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
       emitTo(state.peer, 'call-reanswer', { id, generation, answer });
     });
 
-    respond('caption-start', async ({ id, sampleRate, context }) => {
+    respond('caption-start', async ({ id, sampleRate, context, review }) => {
       const state = active(id);
       if (!captions || !state || !state.me.connected ||
           !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96000) {
@@ -474,8 +475,32 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
               caption.pending -= 1;
             }
             if (me.caption !== caption) return;
+            // New speech supersedes an unconfirmed name. Never speak stale
+            // offers after another phrase, a disconnect or a translation stop.
+            if (caption.review) {
+              socket.emit('review-expired', { id, sequence: caption.review });
+              caption.review = null;
+            }
             const base = { id, sequence, speaker: me.profile.name, source, target };
             socket.emit('caption-text', { ...base, yours: true, text: original, translated: false });
+            if (translated && source === 'bn' && target === 'en' && needsReview(original, text)) {
+              if (review !== true) {
+                socket.emit('caption-warning', { id, message: 'Please repeat the name or update the app to check it.' });
+                return;
+              }
+              caption.review = sequence;
+              socket.timeout(12000).emit('caption-review', { id, sequence, text }, (error, approved) => {
+                if (me.caption !== caption || caption.review !== sequence) return;
+                caption.review = null;
+                socket.emit('review-expired', { id, sequence });
+                if (!error && approved === true && socket.connected) {
+                  io.sockets.sockets.get(peer.socketId)?.emit('caption-text', {
+                    ...base, yours: false, text, translated: true
+                  });
+                }
+              });
+              return;
+            }
             if (!translated && source !== target) {
               socket.emit('caption-warning', { id, message: 'Translation unclear. Please say that again.' });
             }

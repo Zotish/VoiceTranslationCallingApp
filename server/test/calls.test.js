@@ -87,13 +87,14 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
       return {
         write(frame) {
           speechFrames.push({ language, bytes: frame.length });
-          onText(frame[0] === 1 ? 'private phrase' : language === 'bn' ? 'Bangla phrase' : 'English phrase');
+          onText(frame[0] === 2 ? 'place' : frame[0] === 1 ? 'private phrase' : language === 'bn' ? 'Bangla phrase' : 'English phrase');
         },
         close() {}
       };
     },
     translate: async (text, from, to) => {
       if (text === 'private phrase') throw new Error('Mock provider failure');
+      if (text === 'place') return 'Travel to London.';
       return to + ' caption for ' + text;
     }
   });
@@ -200,7 +201,7 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   a.emit('backup-audio', id, frame);
   assert.deepEqual(await audio, [id, frame]);
 
-  assert.equal((await request(a, 'caption-start', { sampleRate: 16000 })).opus, true);
+  assert.equal((await request(a, 'caption-start', { sampleRate: 16000, review: true })).opus, true);
   assert.equal((await request(b, 'caption-start', { sampleRate: 16000 })).ok, true);
   const receivedA = nextEvent(a, 'caption-text', event => !event.yours);
   const receivedB = nextEvent(b, 'caption-text', event => !event.yours);
@@ -228,6 +229,21 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   assert.equal(missing.translated, false);
   assert.equal(missing.text, '');
   assert.equal('original' in missing, false);
+  const reviews = [];
+  b.on('caption-text', value => { if (value.text === 'Travel to London.') reviews.push(value); });
+  for (const approved of [false, true]) {
+    const check = once(a, 'caption-review', { signal: AbortSignal.timeout(3500) });
+    a.emit('caption-audio', id, Buffer.alloc(3200, 2));
+    const [proposed, reply] = await check;
+    assert.equal(proposed.text, 'Travel to London.');
+    assert.equal(reviews.length, 0);
+    const resolved = nextEvent(a, 'review-expired');
+    const sent = approved && nextEvent(b, 'caption-text', value => value.text === proposed.text);
+    reply(approved);
+    await resolved;
+    if (sent) await sent;
+    assert.equal(reviews.length, Number(approved));
+  }
   const paused = nextEvent(a, 'caption-error');
   providers.get('bn')({ code: 'QUOTA' });
   assert.match((await paused).message, /quota/);

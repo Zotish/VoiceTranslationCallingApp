@@ -22,6 +22,10 @@ function normalizeBangla(text) {
 function validEnglish(source, english) {
   // Do not guess between a fused negative imperative and the illness.
   if (/\sকরোনা[।.?!]*$/u.test(source)) return false;
+  if (/(?:^|\s)(?:কোরো|করো|করবেন|করিও|করিস|koro|korben)\s+(?:না|na)(?=$|[\s।?!.,])/iu.test(source)) {
+    if (!/\b(?:do not|don['’]t|never|must not|should not|shouldn['’]t|avoid)\b/i.test(english)) return false;
+    if (/\b(?:corona|covid)\b/i.test(english)) return false;
+  }
   // A reversed instruction is worse than asking for a repeat. Check both providers.
   const negative = /(?:^|\s)(?:না|নাই|নেই|নয়|নয়|কখনোই না|করিনি|হয়নি|হয়নি|যাবেনা|করবনা|korona|korben na)(?=$|[\s।?!.,])/iu;
   if (negative.test(source) && !/(?:\b(?:not|no|never|cannot|neither|nor|nothing|nobody|nowhere|without|avoid|unable)\b|n['’]t\b)/i.test(english)) return false;
@@ -37,4 +41,15 @@ function validEnglish(source, english) {
   });
 }
 
-module.exports = { normalizeBangla, validEnglish };
+function needsReview(source, english) {
+  // A capitalized destination or payee may be a transliteration, or an ASR
+  // error. A spelling already present in the input needs no second approval.
+  const names = /\b(?:to|from|near|for|at|in|via|with|towards|visit|contact|call|meet|ask|tell|reach)\s+([A-Z][a-zA-Z'-]+)/g;
+  const known = new Set(source.toLowerCase().match(/[a-z'-]+/g));
+  for (const [, name] of english.matchAll(names)) {
+    if (!known.has(name.toLowerCase())) return true;
+  }
+  return false;
+}
+
+module.exports = { normalizeBangla, validEnglish, needsReview };

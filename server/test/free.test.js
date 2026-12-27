@@ -1,13 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openStream, translate } = require('../services/cloudflare');
-const { normalizeBangla, validEnglish } = require('../services/bangla');
+const { normalizeBangla, validEnglish, needsReview } = require('../services/bangla');
 
 test('colloquial Bangla keeps names, numbers and negative instructions distinct', () => {
   assert.equal(normalizeBangla('আমি যামু।'), 'আমি যাব।');
   assert.equal(normalizeBangla('কল করোনা।'), 'কল কোরো না।');
   assert.equal(normalizeBangla('করোনা ভাইরাস'), 'করোনা ভাইরাস');
   assert.equal(validEnglish('কানশেল করোনা।', 'Cancel it due to Corona.'), false);
+  assert.equal(validEnglish('ক্যানসেল, কোরো না।', 'The meeting is cancelled, not corona.'), false);
+  assert.equal(validEnglish('ক্যানসেল কোরো না।', "Don't cancel the meeting."), true);
+  assert.equal(needsReview('আমি বাসায় যাব', 'I will go to Bashundhara tomorrow.'), true);
+  assert.equal(needsReview('আমি বাসায় যাব', 'I will go home tomorrow.'), false);
+  assert.equal(needsReview('Rahim কে ইনভয়েস দিন', 'Send the invoice to Rahim.'), false);
   assert.equal(normalizeBangla('করিমকে ৫০০ পাঠামু'), 'করিমকে ৫০০ পাঠাব');
   assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', 'I will send 500 today.'), false);
   assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', 'I will not send 50 today.'), false);

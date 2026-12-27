@@ -44,6 +44,7 @@ export function CallProvider({ children }) {
   }, []);
 
   const stopCaptions = useCallback((session, message = '', notify = true) => {
+    session.review = null;
     clearTimeout(session.warningTimer);
     clearTimeout(session.resumeTimer);
     session.resumeTranslation = false;
@@ -55,7 +56,7 @@ export function CallProvider({ children }) {
       session.socket.emit('caption-stop', { id: session.peerCall.id });
     }
     session.local = false;
-    updateView(session.peerCall.id, { captionStatus: 'off', captionMessage: message, local: false, progress: '' });
+    updateView(session.peerCall.id, { captionStatus: 'off', captionMessage: message, local: false, progress: '', review: null });
   }, [updateView]);
 
   const receive = useCallback((session, caption) => {
@@ -193,6 +194,7 @@ export function CallProvider({ children }) {
     const track = session?.peerCall.stream?.getAudioTracks()[0];
     if (!track) return;
     session.peerCall.setMuted(track.enabled);
+    if (!track.enabled && session.review) decideReview(false);
     if (!track.enabled && session.local) {
       stopCaptions(session);
       session.restartLocal = true;
@@ -244,7 +246,7 @@ export function CallProvider({ children }) {
       const sampleRate = await capture.ready;
       if (session.capture !== capture) return;
       if (sampleRate === 16000 && session.opus) capture.enableOpus();
-      const response = await requestSignal(connection, 'caption-start', { id, sampleRate, context: session.topic });
+      const response = await requestSignal(connection, 'caption-start', { id, sampleRate, context: session.topic, review: true });
       if (session.capture !== capture) return;
       if (response.opus) capture.enableOpus();
       else capture.usePcm();
@@ -325,6 +327,15 @@ export function CallProvider({ children }) {
     updateView(session.peerCall.id, { translationOnly: false, playbackMs: null });
   }
 
+  function decideReview(approved) {
+    const session = current.current;
+    const pending = session?.review;
+    if (!pending || !session.socket.connected) return;
+    session.review = null;
+    pending.reply(approved === true && !view.muted);
+    updateView(session.peerCall.id, { review: null });
+  }
+
   useEffect(() => {
     if (!socket) return undefined;
     const clearIncoming = ({ id }) => setIncoming(previous => previous?.id === id ? null : previous);
@@ -354,6 +365,19 @@ export function CallProvider({ children }) {
       'call-reoffer': dispatch((peer, data) => peer.receiveRestart(data)),
       'call-reanswer': dispatch((peer, data) => peer.receiveRestartAnswer(data)),
       'caption-text': dispatch((peer, caption, session) => receive(session, caption)),
+      'caption-review': ({ id, sequence, text }, reply) => {
+        const session = current.current;
+        if (typeof reply !== 'function') return;
+        if (!session?.sharing || session.peerCall.id !== id || session.local ||
+            !session.peerCall.stream?.getAudioTracks()[0]?.enabled) return reply(false);
+        session.review = { sequence, reply };
+        updateView(id, { review: text });
+      },
+      'review-expired': dispatch((peer, { sequence }, session) => {
+        if (session.review?.sequence !== sequence) return;
+        session.review = null;
+        updateView(peer.id, { review: null });
+      }),
       'caption-use-pcm': dispatch((peer, data, session) => session.capture?.usePcm()),
       'caption-warning': dispatch((peer, { message }, session) => {
         if (!session.capture || session.local) return;
@@ -417,6 +441,7 @@ export function CallProvider({ children }) {
       endCall: () => finish('Call ended.'),
       toggleMute,
       toggleTranslation,
+      decideReview,
       useOriginalVoice,
       retryVoice,
       toggleCaptions

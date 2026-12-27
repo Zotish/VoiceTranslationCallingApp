@@ -165,7 +165,7 @@ function VoiceControl({ call, start, stop }) {
 }
 
 export default function Call() {
-  const { call, remoteStream, captions, startCall, endCall, toggleMute, toggleCaptions, toggleTranslation, useOriginalVoice, retryVoice } = useCall();
+  const { call, remoteStream, captions, startCall, endCall, toggleMute, toggleCaptions, toggleTranslation, useOriginalVoice, retryVoice, decideReview } = useCall();
   const player = useRef(null);
   const [needsPlayback, setNeedsPlayback] = useState(false);
 
@@ -190,7 +190,7 @@ export default function Call() {
   const { peer } = call;
   const duration = call.startedAt && ended ? formatDuration(Math.floor((call.endedAt - call.startedAt) / 1000)) : '';
   return (
-    <main className={'workspace call' + (live ? ' live-call' : '') + (live && call.showCaptions ? ' compact-call' : '')} id="main">
+    <main className={'workspace call' + (live ? ' live-call' : '') + (live && (call.review || call.showCaptions) ? ' compact-call' : '')} id="main">
       {!ended && <audio autoPlay playsInline muted={Boolean(call.voicePlaying)} ref={player} />}
       {live ? (
         <>
@@ -206,6 +206,14 @@ export default function Call() {
             <Wave />
           </div>
           <VoiceControl key={call.id} call={call} start={toggleTranslation} stop={useOriginalVoice} />
+          {call.review && <section className="sheet" aria-label="Check translation" aria-live="polite">
+            <small>Check the name before sending</small>
+            <p lang="en">{call.review}</p>
+            <div className="row">
+              <button onClick={() => decideReview(false)}>Discard</button>
+              <button className="button primary" disabled={call.muted} onClick={() => decideReview(true)}>Send voice</button>
+            </div>
+          </section>}
           {call.voiceError && <div className="notice error" role="alert">{call.voiceError}
             {call.canRetry && <button onClick={retryVoice}>Retry audio</button>}
           </div>}

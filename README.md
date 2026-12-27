@@ -4,6 +4,12 @@ VoiceTranslate supports one-to-one voice calls and optional spoken translations.
 
 ## Bangla calling and free usage (1.7)
 
+On 1.7.1, a potential new English recipient or place in a cloud translation
+from Bangla may trigger a private speaker review. Send voice approves that
+one suggestion. Discard, a new phrase, expiry (12 s), stopping translation
+or disconnecting cancels it. Older senders are asked to repeat. This is a
+heuristic, not identity verification or a guarantee of correctness.
+
 For online calls involving English, choose Everyday, Work & clients, or Living abroad
 in the consent dialog. These are vocabulary hints, not separately trained accent
 models. Bangla recognition stays pinned to Bengali. The English translation checks
