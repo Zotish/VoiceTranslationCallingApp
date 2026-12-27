@@ -117,7 +117,7 @@ function VoiceControl({ call, start, stop }) {
   const description = direct ? (sameLanguage ? 'Your voice call will continue.' :
     'Your contact will hear your own voice when your microphone is on.')
     : device && call.source === 'bn' && banglaEnabled() ?
-      'Bangla speech beta. Your audio stays here. Check important details with your contact.'
+      'Your speech stays on this phone. Your contact needs an offline English voice. Check names, numbers and instructions.'
     : device ? 'Speech stays on this phone. First use may download a language model.'
     : offlineNote + privacy;
 
@@ -211,6 +211,7 @@ export default function Call() {
           <VoiceControl key={call.id} call={call} start={toggleTranslation} stop={useOriginalVoice} />
           {call.review && <section className="sheet" aria-label="Check translation" aria-live="polite">
             <small>Check the translation before sending</small>
+            {call.reviewSource && <p lang="bn">{call.reviewSource}</p>}
             <p lang="en">{call.review}</p>
             <div className="row">
               <button onClick={() => decideReview(false)}>Discard</button>

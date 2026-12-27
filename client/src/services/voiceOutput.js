@@ -42,7 +42,7 @@ export function voiceOutput(onPlaying, onError) {
 
   function playNext() {
     if (closed || active || !queue.length) return;
-    const { text, target, onStart } = queue.shift();
+    const { text, target, onStart, device } = queue.shift();
     const lang = locales[target] || target;
     const id = ++nextId;
     const timeout = () => {
@@ -61,7 +61,8 @@ export function voiceOutput(onPlaying, onError) {
     onPlaying(true);
     try {
       if (native) {
-        native.play(String(id), lang, text);
+        if (device && target === 'en' && native.playOffline) native.playOffline(String(id), lang, text);
+        else native.play(String(id), lang, text);
         return;
       }
       const utterance = new SpeechSynthesisUtterance(text);

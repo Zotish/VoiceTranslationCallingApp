@@ -57,7 +57,7 @@ export function CallProvider({ children }) {
       session.socket.emit('caption-stop', { id: session.peerCall.id });
     }
     session.local = false;
-    updateView(session.peerCall.id, { captionStatus: 'off', captionMessage: message, local: false, progress: '', review: null });
+    updateView(session.peerCall.id, { captionStatus: 'off', captionMessage: message, local: false, progress: '', review: null, reviewSource: null });
   }, [updateView]);
 
   const receive = useCallback((session, caption) => {
@@ -295,7 +295,7 @@ export function CallProvider({ children }) {
           if (current.current !== session || !session.sharing || !session.local) return;
           clearTimeout(session.reviewTimer);
           session.review = null;
-          updateView(id, { review: null, captionMessage: '' });
+          updateView(id, { review: null, reviewSource: null, captionMessage: '' });
           const decision = source === 'bn' ? checkBanglaPhrase(original, translated) : 'send';
           if (decision === 'repeat') {
             updateView(id, { captionMessage: 'Translation unclear. Please repeat.' });
@@ -312,11 +312,11 @@ export function CallProvider({ children }) {
           if (decision === 'send') return send(true);
           const review = { reply: send };
           session.review = review;
-          updateView(id, { review: translated, playbackMs: null });
+          updateView(id, { review: translated, reviewSource: original, playbackMs: null });
           session.reviewTimer = setTimeout(() => {
             if (session.review !== review) return;
             session.review = null;
-            updateView(id, { review: null });
+            updateView(id, { review: null, reviewSource: null });
           }, 12000);
         }
       });
@@ -356,7 +356,7 @@ export function CallProvider({ children }) {
     clearTimeout(session.reviewTimer);
     session.review = null;
     pending.reply(approved === true && !view.muted);
-    updateView(session.peerCall.id, { review: null });
+    updateView(session.peerCall.id, { review: null, reviewSource: null });
   }
 
   useEffect(() => {

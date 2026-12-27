@@ -21,11 +21,16 @@ public final class MainActivity extends Activity {
     private TextToSpeech speech;
     private boolean ready;
     private String preparedLanguage;
+    private java.io.File warmFile;
     private AppUpdates updates;
     private DeviceSpeech deviceSpeech;
     private BanglaSpeech banglaSpeech;
 
     private void result(String id, boolean success) {
+        if ("warm-en".equals(id)) {
+            runOnUiThread(this::clearWarmFile);
+            return;
+        }
         if (id == null || !id.matches("[0-9]+")) return;
         runOnUiThread(() -> {
             if (!isDestroyed()) browser.evaluateJavascript(
@@ -50,15 +55,29 @@ public final class MainActivity extends Activity {
         browser.addJavascriptInterface(new Object() {
             @JavascriptInterface public void prepare(String language) {
                 runOnUiThread(() -> {
-                    if (ready && !isDestroyed() && language != null && language.matches("[a-z]{2}(-[A-Z]{2})?"))
-                        selectLanguage(language);
+                    if (ready && !isDestroyed() && language != null && language.matches("[a-z]{2}(-[A-Z]{2})?") &&
+                            selectLanguage(language) && "en-US".equals(language) && warmFile == null &&
+                            OfflineVoice.select(speech, Locale.US)) {
+                        try {
+                            // Warm the offline voice without playing or recording any call audio.
+                            warmFile = java.io.File.createTempFile("vt-warm", ".wav", getCacheDir());
+                            if (speech.synthesizeToFile("Ready", new Bundle(), warmFile, "warm-en") != TextToSpeech.SUCCESS)
+                                clearWarmFile();
+                        } catch (IOException ignored) { clearWarmFile(); }
+                    }
                 });
             }
             @JavascriptInterface public void play(String id, String language, String text) {
+                speak(id, language, text, false);
+            }
+            @JavascriptInterface public void playOffline(String id, String language, String text) {
+                speak(id, language, text, true);
+            }
+            private void speak(String id, String language, String text, boolean offline) {
                 runOnUiThread(() -> {
                     if (isDestroyed() || !ready || text == null || text.length() > 4000 ||
                             language == null || !language.matches("[a-z]{2}(-[A-Z]{2})?") ||
-                            !selectLanguage(language) ||
+                            !selectLanguage(language) || (offline && !OfflineVoice.select(speech, Locale.forLanguageTag(language))) ||
                             speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
                         result(id, false);
                     }
@@ -68,6 +87,11 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> { if (!isDestroyed()) speech.stop(); });
             }
         }, "VoiceOutput");
+    }
+
+    private void clearWarmFile() {
+        if (warmFile != null) warmFile.delete();
+        warmFile = null;
     }
 
     private boolean selectLanguage(String language) {
@@ -218,6 +242,7 @@ public final class MainActivity extends Activity {
         if (pending != null) pending.deny();
         speech.stop();
         speech.shutdown();
+        clearWarmFile();
         browser.destroy();
         super.onDestroy();
     }

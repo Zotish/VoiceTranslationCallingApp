@@ -3,6 +3,10 @@ VoiceTranslate Bangla streaming speech
 Alpha Cephei Vosk small streaming Bengali version 0.60
 https://huggingface.co/alphacep/vosk-model-small-streaming-bn
 Apache License 2.0 (included as sherpa-LICENSE.txt).
+The bundled speech/bn.vocab is derived from Alpha Cephei's
+lang/unigram_500.vocab at revision 501097ae5257e5859d7956b50e4ba53a3f2be106.
+Whitespace was converted to sherpa-onnx vocabulary format and the unused
+carriage-return token at index 4 was replaced with the model's __DUMMY__.
 
 Int8 conversion by bbbipul. Encoder and joiner weights dynamically
 quantized with ONNX Runtime. The model is fetched without further changes

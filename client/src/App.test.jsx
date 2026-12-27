@@ -127,6 +127,20 @@ test('offline failure keeps original voice off with explicit recovery options', 
   expect(useOriginalVoice).toHaveBeenCalledOnce();
 });
 
+test('Bangla direct translations select a local English voice and never retry online', () => {
+  const native = { play: vi.fn(), playOffline: vi.fn(), stop: vi.fn() };
+  vi.stubGlobal('VoiceOutput', native);
+  const error = vi.fn();
+  const output = voiceOutput(vi.fn(), error);
+  output.enqueue({ device: true, translated: true, target: 'en', text: 'Call tomorrow.' });
+  expect(native.playOffline).toHaveBeenCalledWith(expect.any(String), 'en-US', 'Call tomorrow.');
+  const id = Number(native.playOffline.mock.calls[0][0]);
+  window.dispatchEvent(new CustomEvent('vt-speech', { detail: { id, ok: false } }));
+  expect(error).toHaveBeenCalledOnce();
+  expect(native.play).not.toHaveBeenCalled();
+  output.close();
+});
+
 test('Android reads only remote translations, in order, and stops on hangup', () => {
   const native = { play: vi.fn(), stop: vi.fn() };
   vi.stubGlobal('VoiceOutput', native);

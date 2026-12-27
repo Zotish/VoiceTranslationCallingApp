@@ -6,18 +6,25 @@ import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.os.SystemClock;
 import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.common.model.DownloadConditions;
-import com.google.mlkit.nl.translate.Translation;
+import android.net.ConnectivityManager;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import com.google.mlkit.nl.translate.Translator;
-import com.google.mlkit.nl.translate.TranslatorOptions;
 import java.io.*;
 import java.util.ArrayList;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.TimeUnit;
 
 // Run only on a disposable emulator with consented PCM fixtures in the test APK.
 public class BanglaCheck extends Instrumentation {
+    private String phase;
+    private TextToSpeech tts;
+    private Translator translator;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        phase = args.getString("phase", "asr");
         start();
     }
 
@@ -27,9 +34,74 @@ public class BanglaCheck extends Instrumentation {
         sendStatus(1, bundle);
     }
 
+    private void offline() {
+        ConnectivityManager cm = getTargetContext().getSystemService(ConnectivityManager.class);
+        if (cm.getActiveNetwork() != null) throw new AssertionError("Disconnect test device from the network");
+    }
+
+    private void startVoice() throws Exception {
+        offline();
+        CompletableFuture<Integer> init = new CompletableFuture<>();
+        tts = new TextToSpeech(getTargetContext(), init::complete);
+        if (init.get(30, TimeUnit.SECONDS) != TextToSpeech.SUCCESS || !OfflineVoice.select(tts, Locale.US)) {
+            throw new IllegalStateException("No offline English TTS voice");
+        }
+        report("Offline TTS: " + tts.getVoice().getName());
+    }
+
+    private void synthesize(String english, long end) throws Exception {
+        offline();
+        CompletableFuture<Boolean> done = new CompletableFuture<>();
+        AtomicLong firstAudio = new AtomicLong();
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) {}
+            @Override public void onAudioAvailable(String id, byte[] audio) {
+                for (byte b : audio) if (b != 0) {
+                    firstAudio.compareAndSet(0, SystemClock.elapsedRealtime());
+                    break;
+                }
+            }
+            @Override public void onDone(String id) { done.complete(true); }
+            @Override public void onError(String id) { done.complete(false); }
+        });
+        File file = File.createTempFile("voice-check", ".wav", getTargetContext().getCacheDir());
+        try {
+            if (tts.synthesizeToFile(english, new Bundle(), file, "sample") != TextToSpeech.SUCCESS ||
+                !done.get(30, TimeUnit.SECONDS) || file.length() < 128 || firstAudio.get() == 0) {
+                throw new AssertionError("No synthesized audio");
+            }
+            offline();
+            report("Offline first nonzero audio: " + (firstAudio.get() - end) + " ms, WAV bytes " + file.length());
+        } finally { file.delete(); }
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if ("setup".equals(phase)) {
+                report("Preparing Bengali ML Kit model");
+                BanglaTranslation.install(getTargetContext(), () -> false, this::report);
+                try (Translator model = BanglaTranslation.open()) {
+                    report("ML Kit warm translation: " + Tasks.await(model.translate("ধন্যবাদ"), 15, TimeUnit.SECONDS));
+                }
+                result.putString("stream", "Setup complete");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("voice".equals(phase) || "translation".equals(phase)) {
+                offline();
+                translator = BanglaTranslation.open();
+            }
+            if ("voice".equals(phase) || "tts".equals(phase)) {
+                startVoice();
+                report("Voice warm-up (not part of the sample measurements)");
+                synthesize("Ready", SystemClock.elapsedRealtime());
+            }
+            if ("tts".equals(phase)) {
+                synthesize("Hello", SystemClock.elapsedRealtime());
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             AssetManager files = getContext().getAssets();
             BanglaPack pack = new BanglaPack(getTargetContext().getCacheDir());
             for (String name : new String[]{"tokens.txt", "decoder.onnx", "encoder.int8.onnx", "joiner.int8.onnx"}) {
@@ -42,6 +114,7 @@ public class BanglaCheck extends Instrumentation {
                 }
             }
             pack.ensure(() -> false, percent -> {});
+            pack.vocabulary(getTargetContext().getAssets());
             ArrayList<String> results = new ArrayList<>();
             long start = SystemClock.elapsedRealtime();
             try (BanglaStream engine = new BanglaStream(pack, (text, last) -> {
@@ -66,8 +139,14 @@ public class BanglaCheck extends Instrumentation {
                             SystemClock.sleep(Math.max(0, startTime + frame - SystemClock.elapsedRealtime()));
                             engine.accept(chunk, frame);
                             if (results.size() > before) {
-                                report(name + " final after " + (long)(SystemClock.elapsedRealtime() - startTime -
-                                    engine.lastVoiceMs) + " ms: " + results.get(before++));
+                                long end = startTime + (long)engine.lastVoiceMs;
+                                String text = results.get(before++);
+                                report(name + " final after " + (SystemClock.elapsedRealtime() - end) + " ms: " + text);
+                                if (translator != null) {
+                                    String english = Tasks.await(BanglaTranslation.translate(translator, text), 15, TimeUnit.SECONDS);
+                                    report("Translation at " + (SystemClock.elapsedRealtime() - end) + " ms: " + english);
+                                    if (tts != null) synthesize(english, end);
+                                }
                             }
                         }
                     }
@@ -75,20 +154,14 @@ public class BanglaCheck extends Instrumentation {
             }
             if (results.isEmpty()) throw new AssertionError("No final speech");
             report("ASR completed: " + results.size());
-            try (Translator translator = Translation.getClient(new TranslatorOptions.Builder()
-                    .setSourceLanguage("bn").setTargetLanguage("en").build())) {
-                Tasks.await(translator.downloadModelIfNeeded(new DownloadConditions.Builder().build()), 120, TimeUnit.SECONDS);
-                for (String text : results) {
-                    long t = SystemClock.elapsedRealtime();
-                    String english = Tasks.await(translator.translate(text), 10, TimeUnit.SECONDS);
-                    report("ML Kit " + (SystemClock.elapsedRealtime() - t) + " ms: " + english);
-                }
-            }
             result.putString("stream", "Complete");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
-            result.putString("stream", "Failed: " + failure);
+            result.putString("stream", "Failed: " + failure + " cause: " + failure.getCause());
             finish(Activity.RESULT_CANCELED, result);
+        } finally {
+            if (translator != null) translator.close();
+            if (tts != null) tts.shutdown();
         }
     }
 }

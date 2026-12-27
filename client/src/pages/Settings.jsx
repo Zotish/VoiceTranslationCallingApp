@@ -41,7 +41,7 @@ function BanglaSetup() {
   return <div className="sheet form-stack">
     <h2>Bangla to English · Beta</h2>
     <p>Recognize Bangla on this phone without Android speech packs. Names and regional speech may be misheard.</p>
-    <small>Use Wi-Fi for the 29 MB speech pack and Google translation model. Calls still need a connection.</small>
+    <small>Use Wi-Fi to install the speech and translation packs. Your contact needs an offline English voice. Calls still need a connection.</small>
     {status && <p role="status" className="notice">{status}</p>}
     <button className="button primary" onClick={prepare}>{busy ? 'Cancel setup' : enabled ? 'Turn off beta' :
       window.BanglaSpeech.installed() ? 'Check and enable' : 'Download and enable'}</button>

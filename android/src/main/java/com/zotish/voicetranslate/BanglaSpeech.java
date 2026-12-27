@@ -6,10 +6,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.common.model.DownloadConditions;
-import com.google.mlkit.nl.translate.Translation;
 import com.google.mlkit.nl.translate.Translator;
-import com.google.mlkit.nl.translate.TranslatorOptions;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -103,31 +100,33 @@ final class BanglaSpeech {
         void load(boolean setupOnly) {
             try {
                 if (active != this) return;
-                emit("status", pack.present() ? "Checking Bangla pack..." : "Downloading Bangla speech...", "");
-                pack.ensure(() -> active != this, pct -> emit("status", "Downloading Bangla speech: " + pct + "%", ""));
-                if (active != this) return;
-                emit("status", "Preparing English translation...", "");
-                translator = Translation.getClient(new TranslatorOptions.Builder()
-                    .setSourceLanguage("bn").setTargetLanguage("en").build());
-                Task<Void> download = translator.downloadModelIfNeeded(new DownloadConditions.Builder().build());
-                for (int i = 0; i < 900 && !download.isComplete(); i++) {
-                    if (active != this) return;
-                    Thread.sleep(200);
+                if (setupOnly) {
+                    BanglaTranslation.install(activity, () -> active != this, message -> emit("status", message, ""));
                 }
                 if (active != this) return;
-                if (!download.isSuccessful()) {
-                    fail("English translation pack unavailable. Check your connection and retry.");
+                emit("status", "Checking Bangla pack...", "");
+                if (setupOnly) {
+                    pack.ensure(() -> active != this, pct -> emit("status", "Downloading Bangla speech: " + pct + "%", ""));
+                } else if (!pack.verified()) {
+                    fail("Check Bangla speech in Settings before calling.");
                     return;
                 }
+                if (active != this) return;
+                emit("status", "Preparing English translation...", "");
+                pack.vocabulary(activity.getAssets());
+                translator = BanglaTranslation.open();
+                if (active != this) return;
                 emit("status", "Starting Bangla speech...", "");
-                Task<String> warm = translator.translate("হ্যালো");
                 engine = new BanglaStream(pack, this::translate);
-                Tasks.await(warm, 15, TimeUnit.SECONDS);
                 if (active != this) return;
                 ready = !setupOnly;
                 emit("ready", "", "");
+            } catch (java.util.concurrent.TimeoutException error) {
+                fail("Translation pack not ready. Retry setup on Wi-Fi with Android Download Manager enabled.");
             } catch (java.io.IOException error) {
                 fail("Could not download or verify Bangla speech. Check storage and retry on Wi-Fi.");
+            } catch (IllegalStateException error) {
+                fail("Check the Bangla translation pack in Settings. Make sure Android Download Manager is enabled.");
             } catch (Exception | LinkageError error) {
                 fail("Cannot start Bangla on this device. Try online translation.");
             }
@@ -138,12 +137,12 @@ final class BanglaSpeech {
             if (!complete) {
                 if (prediction != null && !prediction.isComplete()) return;
                 hypothesis = text;
-                prediction = translator.translate(text);
+                prediction = BanglaTranslation.translate(translator, text);
                 return;
             }
             // Only reuse a translation when the final transcript matches exactly.
             Task<String> task = text.equals(hypothesis) && prediction != null
-                    && (!prediction.isComplete() || prediction.isSuccessful()) ? prediction : translator.translate(text);
+                    && (!prediction.isComplete() || prediction.isSuccessful()) ? prediction : BanglaTranslation.translate(translator, text);
             prediction = null;
             hypothesis = null;
             try {

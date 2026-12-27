@@ -2,7 +2,7 @@
 
 VoiceTranslate supports one-to-one voice calls and optional spoken translations. WebRTC carries the original microphone audio. The Android on-device mode uses Google Translate through [ML Kit](https://developers.google.com/ml-kit/language/translation) for Bangla and English. See [Cloud Translation](https://cloud.google.com/translate) for Google's translation services.
 
-## On-device Bangla streaming (Android 1.8)
+## On-device Bangla streaming (Android 1.8.1)
 
 The signed Android phone build supports arm64-v8a and armeabi-v7a. This APK does
 not target x86 or x86_64. Both participants should update. During setup select
@@ -24,13 +24,35 @@ when supported by the host. Do not start setup in an active call.
   and translation run locally, not on Render. The listener's system voice may
   require a network unless a local voice is installed. Normal call signaling
   and the peer connection still need connectivity.
+- During setup the Android ML Kit model manager checks the Bengali model first,
+  downloads if absent, and verifies translation with a warm-up. Enable Download
+  Manager and use a stable network during installation. Downloads and the speech
+  pack check are separate. A call never starts a new model download. If a pack
+  has been removed, turn the beta off and re-enable it in Settings to repair it.
 - Speech runs in 40 ms PCM frames at 16 kHz. The model has its own longer
-  decoding cadence. The endpoint uses 320 ms of silence for normal utterances
-  and flushes lookahead locally. A partial result can prepare translation but
+  decoding cadence. A beam decoder uses a domain vocabulary with the model's
+  original Bengali subword scores. The endpoint flushes lookahead at 160 ms,
+  holds ordinary clauses until 240 ms and waits 360 ms for certain verbs
+  that could be followed by negation. A partial result can prepare translation but
   cannot trigger playback. The 40 ms frame size is not end-to-end latency.
-  Names, numbers and sensitive instructions can trigger a private review.
+  Contextual corrections are suggestions, not sound-alike identity verification.
+  Names, numbers and sensitive instructions can trigger a private bilingual review.
+  A small offline grammar handles complete meeting commands and delivery
+  commitments. Other phrases still use ML Kit. Regional spellings and
+  phonetic corrections are context-dependent suggestions, not a general
+  dialect model. Verify the recipient and time before approving a phrase.
+  On a 1.8.1 Android receiver, direct English speech requires an installed
+  local English TTS voice. No switch to a network-only voice occurs.
   No automatic cloud fallback. This is an opt-in feature with limited validation,
   not a guarantee of regional accent or Banglish accuracy.
+
+Run the deterministic intent tests with JDK 17 from the repository root:
+
+~~~sh
+mkdir -p android/build/intent-check
+javac -d android/build/intent-check android/tests/IntentCheck.java android/src/main/java/com/zotish/voicetranslate/BanglaWords.java android/src/main/java/com/zotish/voicetranslate/BanglaIntent.java
+java -cp android/build/intent-check com.zotish.voicetranslate.IntentCheck
+~~~
 - English to Bangla continues to use Android's built-in recognizer where available.
   If WebRTC falls back to audio-only relay, direct translation requires a new
   direct connection or separate consent for online translation.
@@ -44,13 +66,46 @@ verified files listed in BanglaPack.java and consented mono 16 kHz signed
 little-endian PCM samples with the .pcm extension. These assets are test-only.
 The test reports recognized text on the local instrumentation console. Use only
 non-sensitive fixtures. It does not call the production server or test remote TTS.
+The setup phase needs internet. Use a stable network and allow the OS download
+to finish. If Download Manager is paused after switching networks, reconnect
+and retry setup without deleting the existing model. Disable networking on the test emulator before
+the voice phase. This measures the local pipeline to the first non-zero audio
+buffer in Android's local synthesis callback, not the first sound at the speaker.
+It runs the decoder, normalization, intent parser, ML Kit fallback and local TTS
+on one emulator. It intentionally reports unfiltered output to find mistakes.
+It excludes WebRTC, the WebView, prediction reuse, UI safety checks, physical
+speaker playback, model/voice warm-up and time spent reviewing a phrase.
 
 ~~~sh
 gradle -p android assembleDebug assembleDebugAndroidTest
 adb install --no-streaming -r -t android/build/outputs/apk/debug/VoiceTranslate-debug.apk
 adb install --no-streaming -r -t android/build/outputs/apk/androidTest/debug/VoiceTranslate-debug-androidTest.apk
-adb shell am instrument -w com.zotish.voicetranslate.test/com.zotish.voicetranslate.BanglaCheck
+adb shell am instrument -w -e phase setup com.zotish.voicetranslate.test/com.zotish.voicetranslate.BanglaCheck
+# Disconnect the disposable emulator from all networks.
+adb shell am instrument -w -e phase voice com.zotish.voicetranslate.test/com.zotish.voicetranslate.BanglaCheck
+# To isolate a failure use phase asr, translation, or tts.
 ~~~
+
+For regression checks, use the same inputs before and after a change. The
+three development phrases were "আজকের মিটিংটা ক্যানসেল কোরো না।",
+"আমি কাল দুপুর তিনটায় ক্লায়েন্টকে ইনভয়েস পাঠাবো।", and
+"আমি কালকে বাসায় যামু।". Vary the time, recipient, action, and polarity in
+separate trials. Do not score a rejected or manually approved suggestion as
+an automatically correct translation. Include voice initialization and any
+failed runs separately when reporting delays. These samples exercise local
+vocabulary and grammar; they are not an independent accent benchmark.
+
+Example macOS fixture generation, using the system Bengali voice if installed:
+
+~~~sh
+mkdir -p android/build/bangla-test
+say -v Piya -o /tmp/vt-check.wav --data-format=LEI16@22050 'অফিস থেকে বাসায় ফিরবো।'
+ffmpeg -i /tmp/vt-check.wav -ar 16000 -ac 1 -f s16le android/build/bangla-test/office.pcm
+~~~
+
+Speech vocabulary source: [Alpha Cephei Bengali unigram
+vocabulary](https://huggingface.co/alphacep/vosk-model-small-streaming-bn/blob/501097ae5257e5859d7956b50e4ba53a3f2be106/lang/unigram_500.vocab).
+See the license notes for the local whitespace and unused-token adaptation.
 
 ## Bangla calling and free usage (1.7)
 

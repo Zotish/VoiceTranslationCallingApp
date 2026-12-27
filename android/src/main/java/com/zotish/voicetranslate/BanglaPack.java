@@ -1,6 +1,7 @@
 package com.zotish.voicetranslate;
 
 import java.io.*;
+import android.content.res.AssetManager;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -27,9 +28,29 @@ final class BanglaPack {
 
     String path(String name) { return new File(dir, name).getAbsolutePath(); }
 
+    // The JNI recognizer is file-backed. Refresh these small, signed assets
+    // locally on upgrade instead of treating them as downloaded model files.
+    void vocabulary(AssetManager assets) throws IOException {
+        for (String name : new String[]{"bn.vocab", "domain.txt"}) {
+            try (InputStream in = assets.open("speech/" + name);
+                 OutputStream out = new FileOutputStream(path(name))) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            }
+        }
+    }
+
     boolean present() {
         for (int i = 0; i < NAMES.length; i++) {
             if (new File(dir, NAMES[i]).length() != SIZES[i]) return false;
+        }
+        return true;
+    }
+
+    boolean verified() throws IOException {
+        for (int i = 0; i < NAMES.length; i++) {
+            if (!valid(new File(dir, NAMES[i]), i)) return false;
         }
         return true;
     }
