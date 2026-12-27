@@ -13,11 +13,15 @@ const spoken = new Map(Object.entries({
 }).map(([k, v]) => [k.normalize(), v]));
 
 function normalizeBangla(text) {
-  return text.normalize().replace(/\sকোরোনা(?=[।.?!]*$)/u, ' কোরো না')
+  return text.normalize().trim()
+    .replace(/(cancel|send|pay|call|book|confirm|change|delete|share|check|ক্যানসেল|ক্যান্সেল|কনফার্ম|চেক|সেন্ড|দেরি|ভুল|বাতিল|ফোন|কল|বুক|অপেক্ষা|পেমেন্ট|পরিবর্তন)\s+করোনা(?=[।.?!]*$)/iu, '$1 কোরো না')
+    .replace(/\sকোরোনা(?=[।.?!]*$)/u, ' কোরো না')
     .replace(/[\p{Script=Bengali}\u200c\u200d]+/gu, word => spoken.get(word) ?? word);
 }
 
 function validEnglish(source, english) {
+  // Do not guess between a fused negative imperative and the illness.
+  if (/\sকরোনা[।.?!]*$/u.test(source)) return false;
   // A reversed instruction is worse than asking for a repeat. Check both providers.
   const negative = /(?:^|\s)(?:না|নাই|নেই|নয়|নয়|কখনোই না|করিনি|হয়নি|হয়নি|যাবেনা|করবনা|korona|korben na)(?=$|[\s।?!.,])/iu;
   if (negative.test(source) && !/(?:\b(?:not|no|never|cannot|neither|nor|nothing|nobody|nowhere|without|avoid|unable)\b|n['’]t\b)/i.test(english)) return false;

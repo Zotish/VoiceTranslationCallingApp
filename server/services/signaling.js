@@ -476,6 +476,9 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
             if (me.caption !== caption) return;
             const base = { id, sequence, speaker: me.profile.name, source, target };
             socket.emit('caption-text', { ...base, yours: true, text: original, translated: false });
+            if (!translated && source !== target) {
+              socket.emit('caption-warning', { id, message: 'Translation unclear. Please say that again.' });
+            }
             // Never substitute the speaker's transcript for a failed translation.
             io.sockets.sockets.get(peer.socketId)?.emit('caption-text', {
               ...base, yours: false, text: translated || source === target ? text : '', translated

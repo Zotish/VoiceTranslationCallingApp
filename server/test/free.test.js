@@ -5,6 +5,9 @@ const { normalizeBangla, validEnglish } = require('../services/bangla');
 
 test('colloquial Bangla keeps names, numbers and negative instructions distinct', () => {
   assert.equal(normalizeBangla('আমি যামু।'), 'আমি যাব।');
+  assert.equal(normalizeBangla('কল করোনা।'), 'কল কোরো না।');
+  assert.equal(normalizeBangla('করোনা ভাইরাস'), 'করোনা ভাইরাস');
+  assert.equal(validEnglish('কানশেল করোনা।', 'Cancel it due to Corona.'), false);
   assert.equal(normalizeBangla('করিমকে ৫০০ পাঠামু'), 'করিমকে ৫০০ পাঠাব');
   assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', 'I will send 500 today.'), false);
   assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', 'I will not send 50 today.'), false);
@@ -18,13 +21,39 @@ test('a dropped negative must not reach speech, including on the backup model', 
   assert.equal(responses.length, 0);
 });
 
+test('an uncertain result does not become an invented spoken translation', async t => {
+  const fetch = t.mock.method(global, 'fetch', async () => Response.json({ success: true, result: { response: '[UNCLEAR]' } }));
+  await assert.rejects(translate('অস্পষ্ট', 'bn', 'en'), { code: 'UNCLEAR' });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('low confidence Bangla retries with default beam width before translating', async t => {
+  const inputs = [];
+  const heard = [];
+  t.mock.method(global, 'fetch', async (_, { body }) => {
+    inputs.push(JSON.parse(body));
+    const first = inputs.length === 1;
+    return Response.json({ success: true, result: { text: first ? 'uncertain' : 'ready', segments: [
+      { avg_logprob: first ? -1.1 : -0.2 }
+    ] } });
+  });
+  const stream = openStream({ language: 'bn', sampleRate: 16000,
+    onText: text => heard.push(text), onWarning: assert.fail, onError: assert.fail });
+  for (let i = 0; i < 12; i++) stream.write(Buffer.alloc(3200, i < 5 ? 10 : 0));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(inputs[0].beam_size, 3);
+  assert.equal(inputs[1].beam_size, undefined);
+  assert.deepEqual(heard, ['ready']);
+  stream.close();
+});
+
 test('Bangla reuses Opus packets and retries WAV if the provider rejects Ogg', async t => {
   const inputs = [];
   const heard = [];
   t.mock.method(global, 'fetch', async (_, { body }) => {
     const input = JSON.parse(body);
     inputs.push(Buffer.from(input.audio, 'base64'));
-    if (inputs.length === 1) assert.match(input.initial_prompt, /invoice/);
+    assert.match(input.initial_prompt, /মিটিং/);
     return inputs.length === 1 ? new Response(null, { status: 415 }) :
       Response.json({ success: true, result: { text: 'ইনভয়েস' } });
   });
