@@ -5,6 +5,27 @@ import { useCall } from '../context/CallContext';
 import Call from './Call';
 
 vi.mock('../context/CallContext', () => ({ useCall: vi.fn() }));
+vi.mock('../services/api', () => ({ getAllowance: async () => ({ data: null }) }));
+
+test('the speaker can choose work vocabulary without sending audio before consent', () => {
+  const { toggleTranslation } = show({});
+  click('Translate my voice');
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'work' } });
+  expect(toggleTranslation).not.toHaveBeenCalled();
+  click('Allow and translate');
+  expect(toggleTranslation).toHaveBeenCalledExactlyOnceWith(false, 'work');
+});
+
+test('exhausted online minutes do not prevent a direct call or on-device translation', () => {
+  const { toggleTranslation } = show({ deviceAvailable: true, allowance: { seconds: 0, dailySeconds: 300 } });
+  click('Translate my voice');
+  click('Translate online instead');
+  expect(screen.getByRole('button', { name: 'Allow and translate' }).disabled).toBe(true);
+  click('Cancel');
+  click('Translate my voice');
+  click('Start translation');
+  expect(toggleTranslation).toHaveBeenCalledExactlyOnceWith(true);
+});
 
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };

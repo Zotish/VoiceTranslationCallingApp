@@ -1,6 +1,57 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openStream, translate } = require('../services/cloudflare');
+const { normalizeBangla, validEnglish } = require('../services/bangla');
+
+test('colloquial Bangla keeps names, numbers and negative instructions distinct', () => {
+  assert.equal(normalizeBangla('আমি যামু।'), 'আমি যাব।');
+  assert.equal(normalizeBangla('করিমকে ৫০০ পাঠামু'), 'করিমকে ৫০০ পাঠাব');
+  assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', 'I will send 500 today.'), false);
+  assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', 'I will not send 50 today.'), false);
+  assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', "I won't send 500 today."), true);
+});
+
+test('a dropped negative must not reach speech, including on the backup model', async t => {
+  const responses = [{ response: 'Cancel the call.' }, { translated_text: 'Cancel the call.' }];
+  t.mock.method(global, 'fetch', async () => Response.json({ success: true, result: responses.shift() }));
+  await assert.rejects(translate('কল ক্যানসেল কোরোনা', 'bn', 'en'), /Meaning check/);
+  assert.equal(responses.length, 0);
+});
+
+test('Bangla reuses Opus packets and retries WAV if the provider rejects Ogg', async t => {
+  const inputs = [];
+  const heard = [];
+  t.mock.method(global, 'fetch', async (_, { body }) => {
+    const input = JSON.parse(body);
+    inputs.push(Buffer.from(input.audio, 'base64'));
+    if (inputs.length === 1) assert.match(input.initial_prompt, /invoice/);
+    return inputs.length === 1 ? new Response(null, { status: 415 }) :
+      Response.json({ success: true, result: { text: 'ইনভয়েস' } });
+  });
+  const stream = openStream({ language: 'bn', sampleRate: 16000, topic: 'work',
+    onText: text => heard.push(text), onWarning: assert.fail, onError: assert.fail });
+  for (let i = 0; i < 30; i++) stream.write(Buffer.alloc(1280, i < 14 ? 10 : 0), Buffer.alloc(160, 42));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(inputs[0].toString('ascii', 0, 4), 'OggS');
+  assert.ok(inputs[0].includes(Buffer.from('OpusHead')));
+  assert.equal(inputs[1].toString('ascii', 0, 4), 'RIFF');
+  assert.equal(inputs[1].length, 44 + 16 * 1280);
+  assert.ok(inputs[0].length < inputs[1].length / 4);
+  assert.deepEqual(heard, ['ইনভয়েস']);
+  stream.close();
+});
+
+test('work calls request Banglish support without supplying earlier conversations', async t => {
+  t.mock.method(global, 'fetch', async (_, { body }) => {
+    const { messages } = JSON.parse(body);
+    assert.equal(messages.length, 2);
+    assert.match(messages[0].content, /Banglish/);
+    assert.match(messages[0].content, /deadlines/);
+    assert.equal(messages[1].content, 'আজকে meeting হবে না');
+    return Response.json({ success: true, result: { response: 'There is no meeting today.' } });
+  });
+  assert.equal(await translate('আজকে meeting হবে না', 'bn', 'en', undefined, 'work'), 'There is no meeting today.');
+});
 
 test('a slow Bengali recognizer pins both attempts and cancels the late result', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

@@ -6,6 +6,7 @@ const User = require('../models/User');
 const { canTranscribe } = require('./captions');
 const { isSupportedLanguage } = require('./translation');
 const { backupBudget } = require('./backupBudget');
+const { speechBudget, speechAllowance } = require('./speechBudget');
 
 const RING_TIMEOUT_MS = 35000;
 const SIGNAL_TIMEOUT_MS = 15000;
@@ -395,7 +396,7 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
       emitTo(state.peer, 'call-reanswer', { id, generation, answer });
     });
 
-    respond('caption-start', async ({ id, sampleRate }) => {
+    respond('caption-start', async ({ id, sampleRate, context }) => {
       const state = active(id);
       if (!captions || !state || !state.me.connected ||
           !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96000) {
@@ -414,13 +415,14 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
       cloudSessions.add(caption);
       const source = me.profile.language;
       const target = peer.profile.language;
+      const topic = ['work', 'abroad'].includes(context) ? context : 'general';
       // Only reuse exact phrases within this speaker's active session.
       const recent = new Map();
       async function prepareTranslation(original, signal) {
         if (source === target) return { text: original, translated: false };
         const cached = recent.get(original);
         if (cached && !cached.signal?.aborted) return cached.task;
-        const task = translate(original, source, target, signal)
+        const task = translate(original, source, target, signal, topic)
           .then(text => ({ text, translated: true }))
           .catch(error => {
             if (recent.get(original)?.task === task) recent.delete(original);
@@ -432,9 +434,21 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
         return task;
       }
       try {
+        if (process.env.FREE_MVP === 'true') {
+          const { seconds } = await speechAllowance(userId);
+          if (me.caption !== caption) return failure('Translation was stopped.');
+          if (!seconds) {
+            stopCaption(me);
+            return failure('Daily online limit reached. Resets at midnight UTC.');
+          }
+          caption.budget = speechBudget(userId);
+          caption.writes = Promise.resolve();
+          caption.queuedMs = 0;
+        }
         caption.stream = await transcribe({
           prepareTranslation,
           language: source,
+          topic,
           sampleRate,
           onWarning(message) {
             if (me.caption === caption) socket.emit('caption-warning', { id, message });
@@ -489,19 +503,42 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
       return { ok: true, opus: sampleRate === 16000 };
     });
 
+    function writeSpeech(id, caption, pcm, packet) {
+      if (!caption.budget) return caption.stream.write(pcm, packet);
+      const ms = pcm.length / caption.bytesPerMs;
+      const live = () => active(id)?.me.caption === caption;
+      function fail(message) {
+        if (!live()) return;
+        stopCaption(active(id).me);
+        socket.emit('caption-error', { id, message });
+      }
+      caption.queuedMs += ms;
+      if (caption.queuedMs > 3000) return fail('Online translation is busy. Please retry.');
+      // Serialize reservations so simultaneous PCM and Opus packets cannot overspend.
+      caption.writes = caption.writes.then(async () => {
+        if (!live()) return;
+        if (!await caption.budget.consume(ms)) {
+          return fail('Daily online limit reached. Resets at midnight UTC.');
+        }
+        caption.queuedMs -= ms;
+        if (live()) caption.stream.write(pcm, packet);
+      }).catch(() => fail('Online translation is temporarily unavailable.'));
+    }
+
     // Negotiate compressed frames separately so older apps can still send PCM.
     socket.on('caption-opus', (id, data) => {
       const caption = active(id)?.me.caption;
       if (!caption?.stream || caption.bytesPerMs !== 32 || typeof data !== 'string' ||
           data.length < 4 || data.length > 1704 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) return;
       if (!consumeCredit(caption, 1280)) return;
-      let pcm;
+      let pcm, packet;
       try {
         if (!caption.decoder) {
           const Opus = require('opusscript');
           caption.decoder = new Opus(16000, 1, Opus.Application.VOIP);
         }
-        pcm = caption.decoder.decode(Buffer.from(data, 'base64'));
+        packet = Buffer.from(data, 'base64');
+        pcm = caption.decoder.decode(packet);
       } catch {
         socket.emit('caption-use-pcm', { id });
         return;
@@ -510,7 +547,7 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
         socket.emit('caption-use-pcm', { id });
         return;
       }
-      caption.stream.write(pcm);
+      writeSpeech(id, caption, pcm, packet);
     });
 
     function consumeCredit(caption, bytes) {
@@ -526,7 +563,7 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
       const caption = active(id)?.me.caption;
       if (!caption?.stream || !Buffer.isBuffer(frame) || frame.length % 2 || frame.length > 24000) return;
       if (!frame.length || !consumeCredit(caption, frame.length)) return;
-      caption.stream.write(frame);
+      writeSpeech(id, caption, frame);
     });
 
     socket.on('caption-stop', payload => {

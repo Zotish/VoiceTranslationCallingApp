@@ -107,7 +107,7 @@ function createServer({ transcribe, translate, captionsEnabled, push = createPus
     legacyHeaders: false,
     message: { error: 'Too many attempts. Try again in a few minutes.' }
   }));
-  app.use(['/api/auth/search', '/api/calls/config', '/api/calls/notifications', '/api/contacts'], rateLimit({
+  app.use(['/api/auth/search', '/api/calls/config', '/api/calls/allowance', '/api/calls/notifications', '/api/contacts'], rateLimit({
     windowMs: 60000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false,
     message: { error: 'Too many requests. Please wait a minute.' }
   }));

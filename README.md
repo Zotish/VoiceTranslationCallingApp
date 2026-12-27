@@ -2,6 +2,31 @@
 
 VoiceTranslate supports one-to-one voice calls and optional spoken translations. WebRTC carries the original microphone audio. The Android on-device mode uses Google Translate through [ML Kit](https://developers.google.com/ml-kit/language/translation) for Bangla and English. See [Cloud Translation](https://cloud.google.com/translate) for Google's translation services.
 
+## Bangla calling and free usage (1.7)
+
+For online calls involving English, choose Everyday, Work & clients, or Living abroad
+in the consent dialog. These are vocabulary hints, not separately trained accent
+models. Bangla recognition stays pinned to Bengali. The English translation checks
+common negative instructions and explicit digits in the recognized text. It cannot
+recover an amount or a word the recognizer never captured. Verify critical details.
+
+In FREE_MVP mode, CLOUD_DAILY_MINUTES defaults to 5 per signed-in account and resets
+at 00:00 UTC. The server reserves five-second blocks on receipt of cloud audio,
+including transmitted silence and rounding up partial blocks per session. Unused
+blocks are not carried over. MongoDB holds the account/day key, counter and expiry
+(TTL from the end of the following UTC day). No recording or transcript is stored in
+the meter. Provider quotas and concurrent stream limits still apply. Basic calls
+and on-device translation do not spend cloud minutes. Existing call metadata and
+backup-traffic limits are separate. The device TTS service can require a network
+voice. There is no voice cloning. Online audio and text are processed by the app
+server and Cloudflare, so cloud translation is not end-to-end private.
+
+Bangla cloud recognition can remux original 40 ms Opus packets into Ogg without
+re-encoding. Mixed input, unsupported clients and a fallback attempt use PCM WAV.
+Set ASR_OPUS=false on the server to use only WAV. Compare identical audio before
+and after changes, count missed/incorrect utterances and report playback start
+separately from recognition time. No latency or dialect coverage is guaranteed.
+
 ## Android on-device mode
 
 Use version 1.4.0 or later on both endpoints. The speaker needs Android 13 or later, a compatible on-device speech service, the offline speech pack for their language and microphone access. The listener needs a system TTS voice in the target language. Android prioritizes installed offline voices. Calls still need connectivity for signaling and WebRTC.

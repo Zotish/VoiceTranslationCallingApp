@@ -9,6 +9,7 @@ const { createServer } = require('../index');
 const { getIceConfig } = require('../services/ice');
 const { createPush } = require('../services/push');
 const { backupBudget } = require('../services/backupBudget');
+const { speechAllowance, speechBudget } = require('../services/speechBudget');
 
 function nextEvent(socket, name, filter = () => true) {
   return new Promise((resolve, reject) => {
@@ -60,6 +61,16 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
     await database.stop();
   });
   await mongoose.connect(database.getUri());
+  const fixture = randomUUID();
+  const consumers = [speechBudget(fixture, 1), speechBudget(fixture, 1)];
+  const reservations = await Promise.all(consumers.map(c => c.consume(40)));
+  assert.equal(reservations.filter(Boolean).length, 1);
+  const winner = consumers[reservations.indexOf(true)];
+  assert.equal(await winner.consume(4960), true);
+  assert.equal(await winner.consume(40), false);
+  assert.equal(await speechBudget(fixture, 1).consume(40), false);
+  const usage = await speechAllowance(fixture);
+  assert.equal(usage.dailySeconds - usage.seconds, 5);
   const speechFrames = [];
   const providers = new Map();
   const alerts = [];
@@ -116,6 +127,7 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   assert.equal(profile.body.name, 'Caller One');
   assert.equal((await api('/auth/me', { token: caller.token })).body.id, caller.user.id);
   assert.equal((await api('/calls/config')).status, 401);
+  assert.equal((await api('/calls/allowance')).status, 401);
   assert.equal((await api('/contacts', { token: caller.token, data: { email: callee.user.email } })).status, 201);
   const path = '/calls/notifications';
   const registration = { token: callee.token, method: 'PUT', data: { installation: randomUUID(), token: randomUUID() } };

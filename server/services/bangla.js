@@ -1,0 +1,36 @@
+// Only normalize standalone inflections. Do not fuzzy-match names, prices or places.
+const spoken = new Map(Object.entries({
+  'আমারে': 'আমাকে', 'তুমার': 'তোমার', 'তোমারে': 'তোমাকে',
+  'আপনারে': 'আপনাকে', 'আমাগো': 'আমাদের', 'আপনাগো': 'আপনাদের',
+  'যামু': 'যাব', 'যাইতেছি': 'যাচ্ছি', 'যাইতাছি': 'যাচ্ছি', 'আসমু': 'আসব',
+  'করমু': 'করব', 'করতেছি': 'করছি', 'করতাছি': 'করছি', 'দিমু': 'দেব',
+  'পাঠামু': 'পাঠাব', 'দেখমু': 'দেখব', 'নিমু': 'নেব', 'হইছে': 'হয়েছে',
+  'কইরেন': 'করবেন', 'কইরো': 'করো', 'কইরা': 'করে', 'লাগবো': 'লাগবে',
+  'পারতেছি': 'পারছি', 'হইব': 'হবে', 'পাইছি': 'পেয়েছি', 'কেমনডা': 'কেমন',
+  'করবেননা': 'করবেন না', 'করিওনা': 'করিও না',
+  'মিটিংটা': 'meeting টা', 'মিটিং': 'meeting', 'ইনভয়েস': 'invoice',
+  'ডেডলাইন': 'deadline', 'ক্লায়েন্ট': 'client', 'ক্যানসেল': 'cancel', 'ক্যান্সেল': 'cancel'
+}).map(([k, v]) => [k.normalize(), v]));
+
+function normalizeBangla(text) {
+  return text.normalize().replace(/\sকোরোনা(?=[।.?!]*$)/u, ' কোরো না')
+    .replace(/[\p{Script=Bengali}\u200c\u200d]+/gu, word => spoken.get(word) ?? word);
+}
+
+function validEnglish(source, english) {
+  // A reversed instruction is worse than asking for a repeat. Check both providers.
+  const negative = /(?:^|\s)(?:না|নাই|নেই|নয়|নয়|কখনোই না|করিনি|হয়নি|হয়নি|যাবেনা|করবনা|korona|korben na)(?=$|[\s।?!.,])/iu;
+  if (negative.test(source) && !/(?:\b(?:not|no|never|cannot|neither|nor|nothing|nobody|nowhere|without|avoid|unable)\b|n['’]t\b)/i.test(english)) return false;
+  const digits = value => value.replace(/[০-৯]/g, d => String(d.charCodeAt(0) - 0x09e6))
+    .replace(/(?<=\d),(?=\d{3}\b)/g, '').match(/\d+(?:\.\d+)?/g) || [];
+  const expected = digits(source);
+  const actual = digits(english);
+  return !expected.length || expected.every(number => {
+    const i = actual.indexOf(number);
+    if (i < 0) return false;
+    actual.splice(i, 1);
+    return true;
+  });
+}
+
+module.exports = { normalizeBangla, validEnglish };

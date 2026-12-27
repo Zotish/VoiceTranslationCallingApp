@@ -86,6 +86,8 @@ export function CallProvider({ children }) {
     session.cancelProbe?.();
     stopCaptions(session, '', false);
     session.output?.close();
+    session.lastTranslation = null;
+    setCaptions([]);
     peerCall.close();
     if (notify && connection.connected) {
       connection.emit('call-end', { id: peerCall.id });
@@ -164,7 +166,8 @@ export function CallProvider({ children }) {
     preparation.then(config => {
       if (config && current.current === session) {
         session.opus = config.opus;
-        updateView(id, { captionsEnabled: config.captionsEnabled, captionProvider: config.captionProvider });
+        updateView(id, { captionsEnabled: config.captionsEnabled, captionProvider: config.captionProvider,
+          allowance: config.allowance });
       }
     }).catch(error => {
       if (current.current === session) finish(setupError(error));
@@ -241,7 +244,7 @@ export function CallProvider({ children }) {
       const sampleRate = await capture.ready;
       if (session.capture !== capture) return;
       if (sampleRate === 16000 && session.opus) capture.enableOpus();
-      const response = await requestSignal(connection, 'caption-start', { id, sampleRate });
+      const response = await requestSignal(connection, 'caption-start', { id, sampleRate, context: session.topic });
       if (session.capture !== capture) return;
       if (response.opus) capture.enableOpus();
       else capture.usePcm();
@@ -298,13 +301,14 @@ export function CallProvider({ children }) {
     }
   }
 
-  function toggleTranslation(device = false) {
+  function toggleTranslation(device = false, topic = 'general') {
     const session = current.current;
     if (!session || session.capture || session.resumeTranslation || !view?.startedAt) return;
     if (view.muted || (device === true ? !session.channelReady || !view.deviceAvailable ||
         view.phase !== 'connected' : !view.captionsEnabled)) return;
     // Keep this gate closed through model downloads, retries, mute and errors.
     const translationOnly = user.language !== session.peer.language;
+    session.topic = topic;
     session.peerCall.setTranslationOnly(translationOnly);
     updateView(session.peerCall.id, { translationOnly, playbackMs: null });
     session.restartLocal = false;

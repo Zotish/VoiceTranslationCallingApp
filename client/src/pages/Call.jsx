@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { Avatar, Icon, Wave } from '../components/Icon';
 import { useCall } from '../context/CallContext';
 import { formatDuration, languageName } from '../services/languages';
+import { getAllowance } from '../services/api';
 
 const phases = {
   preparing: 'Preparing microphone',
@@ -61,7 +62,16 @@ function GoogleTranslation() {
 
 function VoiceControl({ call, start, stop }) {
   const [panel, setPanel] = useState('');
+  const [topic, setTopic] = useState('general');
+  const [allowance, setAllowance] = useState(call.allowance);
   const dialog = useRef(null);
+  useEffect(() => {
+    if (panel !== 'online' || call.captionProvider !== 'cloudflare' || !call.allowance) return;
+    let current = true;
+    setAllowance(call.allowance);
+    getAllowance().then(({ data }) => { if (current && data) setAllowance(data); }).catch(() => {});
+    return () => { current = false; };
+  }, [panel, call.allowance, call.captionProvider]);
   const sameLanguage = call.source === call.peer.language;
   const active = call.captionStatus === 'on' || call.captionStatus === 'starting';
   const paused = call.translationOnly && !active;
@@ -91,6 +101,7 @@ function VoiceControl({ call, start, stop }) {
   function confirm(mode) {
     setPanel('');
     if (mode === 'direct') stop();
+    else if (mode === 'online' && topic !== 'general') start(false, topic);
     else start(mode === 'device');
   }
 
@@ -122,11 +133,25 @@ function VoiceControl({ call, start, stop }) {
         {panel && <div className="form-stack">
           <h2 id="voice-heading">{title}</h2>
           <p id="voice-info">{description}</p>
+          {panel === 'online' && !sameLanguage && call.captionProvider === 'cloudflare' &&
+            [call.source, call.peer.language].includes('en') && (
+            <label>Conversation
+              <select value={topic} onChange={event => setTopic(event.target.value)}>
+                <option value="general">Everyday</option>
+                <option value="work">Work &amp; clients</option>
+                <option value="abroad">Living abroad</option>
+              </select>
+            </label>
+          )}
           {!direct && !sameLanguage && <strong>Only the {target} translation goes to your contact.</strong>}
+          {panel === 'online' && allowance && <small role="status">
+            {formatDuration(allowance.seconds)} of {formatDuration(allowance.dailySeconds)} free online audio left.
+            Resets at 00:00 UTC.
+          </small>}
           {device && <GoogleTranslation />}
           {direct && call.local && Number.isFinite(call.playbackMs) &&
             <small>Last playback confirmation: {call.playbackMs} ms</small>}
-          <button className="button primary" disabled={!direct && (call.muted || (device ? !local : !online) || active)}
+          <button className="button primary" disabled={!direct && (call.muted || (device ? !local : !online || allowance?.seconds === 0) || active)}
             onClick={() => confirm(panel)}>
             {direct ? (sameLanguage ? 'Stop sharing' : 'Switch to my voice') :
               sameLanguage ? 'Share captions' : device ? 'Start translation' : 'Allow and translate'}

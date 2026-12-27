@@ -3,18 +3,33 @@ const CallLog = require('../models/CallLog');
 const authMiddleware = require('../middleware/auth');
 const { getIceConfig } = require('../services/ice');
 const { Device } = require('../services/push');
+const { speechAllowance } = require('../services/speechBudget');
+
+async function allowance(userId) {
+  // A metering outage must not block a normal voice call.
+  try { return await speechAllowance(userId); }
+  catch { return null; }
+}
 
 const router = express.Router();
 
-router.get('/config', authMiddleware, (req, res) => {
+router.get('/config', authMiddleware, async (req, res, next) => {
+  let rtc;
+  try { rtc = getIceConfig(req.user.id); }
+  catch (error) { return next(error); }
   res.json({
     opus: true,
     backupAudio: process.env.TURN_RELAY_ONLY !== 'true' && Number(process.env.MAX_BACKUP_CALLS ?? 4) > 0 &&
       Number(process.env.MAX_BACKUP_MB ?? 512) > 0,
-    rtc: getIceConfig(req.user.id),
+    rtc,
+    allowance: req.app.locals.freeMvp && req.app.locals.captionsEnabled ? await allowance(req.user.id) : null,
     captionsEnabled: req.app.locals.captionsEnabled,
     captionProvider: req.app.locals.freeMvp ? 'cloudflare' : 'deepgram'
   });
+});
+
+router.get('/allowance', authMiddleware, async (req, res) => {
+  res.json(req.app.locals.freeMvp ? await allowance(req.user.id) : null);
 });
 
 router.get('/notifications', authMiddleware, (req, res) => {
