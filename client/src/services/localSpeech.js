@@ -3,6 +3,32 @@ import { createCaptionCapture } from './captionCapture';
 export const canTranslateLocally = (source, target) => Boolean(window.DeviceSpeech) &&
   ((source === 'en' && target === 'bn') || (source === 'bn' && target === 'en'));
 
+export function probeDeviceSpeech(source, target, done) {
+  const bridge = window.DeviceSpeech;
+  if (!canTranslateLocally(source, target) || !bridge?.probe) {
+    done(false);
+    return;
+  }
+  const id = window.crypto.randomUUID();
+  const timeout = setTimeout(() => finish(false), 4500);
+  function cancel() {
+    clearTimeout(timeout);
+    window.removeEventListener('vt-local', handle);
+    bridge.stop(id);
+  }
+  function finish(supported) {
+    cancel();
+    done(supported);
+  }
+  function handle({ detail }) {
+    if (detail?.id === id && detail.type === 'support') finish(detail.value === 'available');
+  }
+  window.addEventListener('vt-local', handle);
+  try { bridge.probe(id, source, target); }
+  catch { finish(false); }
+  return cancel;
+}
+
 export function startDeviceSpeech({ stream, source, target, onReady, onStatus, onPhrase, onError }) {
   const bridge = window.DeviceSpeech;
   const id = window.crypto.randomUUID();

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { bindTranslations, startDeviceSpeech } from './localSpeech';
+import { bindTranslations, probeDeviceSpeech, startDeviceSpeech } from './localSpeech';
 import { createCaptionCapture } from './captionCapture';
 
 vi.mock('./captionCapture', () => ({ createCaptionCapture: vi.fn() }));
@@ -7,6 +7,24 @@ vi.mock('./captionCapture', () => ({ createCaptionCapture: vi.fn() }));
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('a phone without offline Bangla is detected without starting audio capture', () => {
+  const native = { probe: vi.fn(), start: vi.fn(), stop: vi.fn() };
+  vi.stubGlobal('DeviceSpeech', native);
+  const done = vi.fn();
+  probeDeviceSpeech('bn', 'en', done);
+  const id = native.probe.mock.calls[0][0];
+  const report = (id, value) => window.dispatchEvent(new CustomEvent('vt-local', {
+    detail: { type: 'support', id, value }
+  }));
+  report('stale', 'available');
+  expect(done).not.toHaveBeenCalled();
+  report(id, 'unavailable');
+  report(id, 'available');
+  expect(done).toHaveBeenCalledExactlyOnceWith(false);
+  expect(native.start).not.toHaveBeenCalled();
+  expect(native.stop).toHaveBeenCalledWith(id);
 });
 
 test('two direct channels exchange translations and acknowledge only spoken results', () => {

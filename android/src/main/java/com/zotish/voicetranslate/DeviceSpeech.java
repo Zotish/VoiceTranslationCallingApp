@@ -48,12 +48,21 @@ final class DeviceSpeech {
     }
 
     @JavascriptInterface public void start(String id, String from, String to) {
+        begin(id, from, to, false);
+    }
+
+    @JavascriptInterface public void probe(String id, String from, String to) {
+        begin(id, from, to, true);
+    }
+
+    private void begin(String id, String from, String to, boolean probing) {
         if (id == null || !id.matches("[a-f0-9-]{36}") ||
                 !("bn".equals(from) && "en".equals(to) || "en".equals(from) && "bn".equals(to))) return;
         main.post(() -> {
             if (destroyed) return;
+            if (probing && active != null && !active.probing) return;
             if (active != null) active.close();
-            active = new Session(id, from, to);
+            active = new Session(id, from, to, probing);
             active.prepare();
         });
     }
@@ -97,6 +106,7 @@ final class DeviceSpeech {
 
     private final class Session {
         final String id, from, to;
+        final boolean probing;
         final ThreadPoolExecutor writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(16));
         final ArrayDeque<Runnable> deliveries = new ArrayDeque<>();
@@ -116,10 +126,11 @@ final class DeviceSpeech {
         final Runnable checkAgain = this::checkLanguage;
         final Runnable timeout = () -> fail("Offline setup timed out. Check the language packs and try again.");
 
-        Session(String id, String from, String to) {
+        Session(String id, String from, String to, boolean probing) {
             this.id = id;
             this.from = from;
             this.to = to;
+            this.probing = probing;
         }
 
         boolean current() { return !destroyed && active == this; }
@@ -136,7 +147,8 @@ final class DeviceSpeech {
 
         void fail(String message) {
             if (!current()) return;
-            emit("error", message, "");
+            if (probing) emit("support", "unavailable", "");
+            else emit("error", message, "");
             close();
         }
 
@@ -158,7 +170,7 @@ final class DeviceSpeech {
         }
 
         void prepare() {
-            main.postDelayed(timeout, 90000);
+            main.postDelayed(timeout, probing ? 4000 : 90000);
             tag = from.equals("bn") ? "bn-BD" : "en-US";
             try {
                 recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(activity);
@@ -177,19 +189,30 @@ final class DeviceSpeech {
                     @Override public void onError(int code) {
                         if (!current() || preparingTranslator) return;
                         // Some on-device engines can listen but cannot enumerate packs.
-                        if (code == SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT) prepareTranslator();
+                        if (code == SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT && !probing) prepareTranslator();
+                        else if (from.equals("bn") && tag.equals("bn-BD")) {
+                            tag = "bn-IN";
+                            checkLanguage();
+                        }
                         else fail("Could not check offline " + languageName() + " (" + code + "). Retry or use cloud translation.");
                     }
                     @Override public void onSupportResult(RecognitionSupport support) {
                         if (!current() || preparingTranslator) return;
                         String installed = match(support.getInstalledOnDeviceLanguages());
+                        String available = match(support.getSupportedOnDeviceLanguages());
+                        String pending = match(support.getPendingOnDeviceLanguages());
+                        // A probe must never record audio or trigger a model download.
+                        if (probing && (installed != null || available != null || pending != null)) {
+                            emit("support", "available", "");
+                            close();
+                            return;
+                        }
                         if (installed != null) {
                             tag = installed;
                             prepareTranslator();
-                        } else if (requestedDownload || match(support.getPendingOnDeviceLanguages()) != null) {
+                        } else if (requestedDownload || pending != null) {
                             waitForPack();
                         } else {
-                            String available = match(support.getSupportedOnDeviceLanguages());
                             if (available != null) {
                                 tag = available;
                                 downloadPack();

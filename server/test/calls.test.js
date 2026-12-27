@@ -75,12 +75,15 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
       return {
         write(frame) {
           speechFrames.push({ language, bytes: frame.length });
-          onText(language === 'bn' ? 'Bangla phrase' : 'English phrase');
+          onText(frame[0] === 1 ? 'private phrase' : language === 'bn' ? 'Bangla phrase' : 'English phrase');
         },
         close() {}
       };
     },
-    translate: async (text, from, to) => to + ' caption for ' + text
+    translate: async (text, from, to) => {
+      if (text === 'private phrase') throw new Error('Mock provider failure');
+      return to + ' caption for ' + text;
+    }
   });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
@@ -175,10 +178,20 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   encoder.delete();
   a.emit('caption-opus', id, packet.toString('base64'));
   b.emit('caption-audio', id, Buffer.alloc(3200));
-  assert.equal((await receivedA).text, 'bn caption for English phrase');
-  assert.equal((await receivedB).text, 'en caption for Bangla phrase');
+  const toA = await receivedA;
+  const toB = await receivedB;
+  assert.equal(toA.text, 'bn caption for English phrase');
+  assert.equal(toB.text, 'en caption for Bangla phrase');
+  assert.equal('original' in toA, false);
+  assert.equal('original' in toB, false);
   assert.equal(speechFrames.length, 2);
   assert.equal(speechFrames.find(frame => frame.language === 'bn').bytes, 1280);
+  const failed = nextEvent(a, 'caption-text', event => !event.yours);
+  b.emit('caption-audio', id, Buffer.alloc(3200, 1));
+  const missing = await failed;
+  assert.equal(missing.translated, false);
+  assert.equal(missing.text, '');
+  assert.equal('original' in missing, false);
   const paused = nextEvent(a, 'caption-error');
   providers.get('bn')({ code: 'QUOTA' });
   assert.match((await paused).message, /quota/);

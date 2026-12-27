@@ -79,6 +79,8 @@ test('voice translation works independently of caption visibility', async () => 
   expect(play).toHaveBeenCalledTimes(1);
   expect(screen.queryByText('Bengali caption')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Translate my voice' }));
+  expect(toggleTranslation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Allow and translate' }));
   expect(toggleTranslation).toHaveBeenCalledTimes(1);
   expect(toggleCaptions).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
@@ -96,8 +98,8 @@ test('setup never advertises active translation before the server acknowledges i
     captions: []
   });
   render(<MemoryRouter><Call /></MemoryRouter>);
-  expect(screen.getByText('Starting voice translation...')).toBeTruthy();
-  expect(screen.queryByText('Stop translating my voice')).toBeNull();
+  expect(screen.getByText('Starting translation')).toBeTruthy();
+  expect(screen.queryByText('Translating to English')).toBeNull();
 });
 
 test('offline failure keeps original voice off with explicit recovery options', () => {
@@ -106,18 +108,22 @@ test('offline failure keeps original voice off with explicit recovery options', 
   useCall.mockReturnValue({
     call: {
       peer: { name: 'Rasel', language: 'en' }, phase: 'connected', startedAt: Date.now(),
-      captionsEnabled: true, deviceAvailable: true, captionStatus: 'off', translationOnly: true,
+      captionsEnabled: true, deviceAvailable: false, captionStatus: 'off', translationOnly: true,
       captionMessage: 'Offline speech unavailable.'
     },
     captions: [], useOriginalVoice, toggleTranslation
   });
   render(<MemoryRouter><Call /></MemoryRouter>);
-  expect(screen.getByText('Your original voice is still off.')).toBeTruthy();
+  expect(screen.getByText(/Your voice stays off/)).toBeTruthy();
   expect(toggleTranslation).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Use cloud translation'));
+  fireEvent.click(screen.getByText('Resume translation'));
+  expect(toggleTranslation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Allow and translate'));
   expect(toggleTranslation).toHaveBeenCalledWith(false);
   expect(useOriginalVoice).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Use original voice'));
+  fireEvent.click(screen.getByText('Speak without translation'));
+  expect(useOriginalVoice).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Switch to my voice'));
   expect(useOriginalVoice).toHaveBeenCalledOnce();
 });
 

@@ -59,6 +59,86 @@ function GoogleTranslation() {
   );
 }
 
+function VoiceControl({ call, start, stop }) {
+  const [panel, setPanel] = useState('');
+  const dialog = useRef(null);
+  const sameLanguage = call.source === call.peer.language;
+  const active = call.captionStatus === 'on' || call.captionStatus === 'starting';
+  const paused = call.translationOnly && !active;
+  const local = call.deviceAvailable && call.phase === 'connected';
+  const online = call.captionsEnabled && !call.signalingLost;
+  const target = languageName(call.peer.language);
+  const action = local ? 'device' : 'online';
+  const canStart = !call.muted && !call.checkingSpeech && (local || online);
+  const busy = call.captionStatus === 'starting';
+  const label = sameLanguage ? (active ? 'Sharing captions' : 'Share my captions')
+    : active ? (busy ? 'Starting translation' : 'Translating to ' + target)
+    : paused ? 'Resume translation' : 'Translate my voice';
+  const status = call.muted ? 'Microphone muted'
+    : call.checkingSpeech && !active ? 'Checking language support...'
+    : busy ? call.progress || call.captionMessage || 'Preparing speech...'
+    : paused ? (call.captionMessage || 'Translation paused.') + ' Your voice stays off.'
+    : call.captionMessage || (active ? (sameLanguage ? 'Speech and captions on' : 'Only translated speech is shared')
+      : !local && !online ? 'Translation unavailable' : '');
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element.showModal) element.open = Boolean(panel);
+    else if (panel && !element.open) element.showModal();
+    else if (!panel && element.open) element.close();
+  }, [panel]);
+
+  function confirm(mode) {
+    setPanel('');
+    if (mode === 'direct') stop();
+    else start(mode === 'device');
+  }
+
+  const direct = panel === 'direct';
+  const device = panel === 'device';
+  const title = direct ? (sameLanguage ? 'Stop sharing captions?' : 'Speak without translation?')
+    : sameLanguage ? 'Share captions?' : device ? 'Translate on this phone?' : 'Translate online?';
+  const privacy = call.captionProvider === 'cloudflare'
+    ? 'Cloudflare processes your speech and text for this call.'
+    : 'Deepgram processes your speech and Google Cloud processes the text.';
+  const offlineNote = call.offlineUnavailable ? 'Offline ' + languageName(call.source) + ' is unavailable. ' : '';
+  const description = direct ? (sameLanguage ? 'Your voice call will continue.' :
+    'Your contact will hear your own voice when your microphone is on.')
+    : device ? 'Speech stays on this phone. First use may download a language model.'
+    : offlineNote + privacy;
+
+  return (
+    <section className="voice-control" aria-label="Voice translation">
+      <button className={'button ' + (active ? 'voice-active' : 'primary')}
+        disabled={!active && !canStart} onClick={() => setPanel(active ? 'direct' : action)}>
+        <Icon name={active && !busy ? 'check' : 'globe'} />{label}
+        {active && <Icon name="chevron" size={16} />}
+      </button>
+      {status && <small role="status">{status}</small>}
+      {paused && <button className="voice-resume" onClick={() => setPanel('direct')}>Speak without translation</button>}
+      {call.local && active && <GoogleTranslation />}
+      <dialog className="voice-dialog" ref={dialog} aria-labelledby="voice-heading"
+        aria-describedby="voice-info" onCancel={() => setPanel('')}>
+        {panel && <div className="form-stack">
+          <h2 id="voice-heading">{title}</h2>
+          <p id="voice-info">{description}</p>
+          {!direct && !sameLanguage && <strong>Only the {target} translation goes to your contact.</strong>}
+          {device && <GoogleTranslation />}
+          {direct && call.local && Number.isFinite(call.playbackMs) &&
+            <small>Last playback confirmation: {call.playbackMs} ms</small>}
+          <button className="button primary" disabled={!direct && (call.muted || (device ? !local : !online) || active)}
+            onClick={() => confirm(panel)}>
+            {direct ? (sameLanguage ? 'Stop sharing' : 'Switch to my voice') :
+              sameLanguage ? 'Share captions' : device ? 'Start translation' : 'Allow and translate'}
+          </button>
+          {device && online && <button onClick={() => setPanel('online')}>Translate online instead</button>}
+          <button onClick={() => setPanel('')}>Cancel</button>
+        </div>}
+      </dialog>
+    </section>
+  );
+}
+
 export default function Call() {
   const { call, remoteStream, captions, startCall, endCall, toggleMute, toggleCaptions, toggleTranslation, useOriginalVoice, retryVoice } = useCall();
   const player = useRef(null);
@@ -79,60 +159,28 @@ export default function Call() {
 
   if (!call) return <Navigate to="/contacts" replace />;
   const ended = call.phase === 'ended';
-  const connected = call.phase === 'connected';
-  const sharing = call.captionStatus === 'on' || call.captionStatus === 'starting';
-  const device = call.local || (call.deviceAvailable && !sharing);
+  const device = call.local || call.deviceAvailable;
 
   const live = call.startedAt && !ended;
   const { peer } = call;
   const duration = call.startedAt && ended ? formatDuration(Math.floor((call.endedAt - call.startedAt) / 1000)) : '';
   return (
-    <main className="workspace call" id="main">
+    <main className={'workspace call' + (live ? ' live-call' : '') + (live && call.showCaptions ? ' compact-call' : '')} id="main">
       {!ended && <audio autoPlay playsInline muted={Boolean(call.voicePlaying)} ref={player} />}
       {live ? (
         <>
-          <div className="person">
-            <Avatar name={peer.name} />
-            <div className="detail">
-              <h1>{peer.name}</h1>
-              <small role="status">{languageName(peer.language)} · {phases[call.phase]}</small>
-            </div>
+          <div className="call-meta">
+            <small role="status" className={call.phase === 'connected' && !call.signalingLost ? 'linked' : ''}>
+              {call.signalingLost ? 'Reconnecting...' : phases[call.phase]}
+            </small>
             <CallTimer startedAt={call.startedAt} />
           </div>
-          <Wave />
-          {call.captionsEnabled || device || call.translationOnly ? (
-            <section className="sheet form-stack">
-              {!sharing && (device || call.captionsEnabled) && (
-                <button className="button primary" disabled={!connected || call.muted} onClick={() => toggleTranslation(device)}>
-                  <Icon name="globe" />{device ? 'Translate on this phone' : 'Translate my voice'}
-                </button>
-              )}
-              <small role="status">{call.captionStatus === 'starting' ? call.progress || 'Starting voice translation...' :
-                call.muted ? 'Microphone muted' : call.translationOnly
-                  ? sharing ? 'Only translated speech is sent.' : 'Your original voice is still off.'
-                  : sharing ? 'Same language. Original voice and captions are on.' : 'Original voice is on.'}</small>
-              {device && <>
-                <small>{sharing ? 'On-device translation · Direct delivery' :
-                  'Requires offline speech support. First use may download a language model over mobile data.'}</small>
-                <GoogleTranslation />
-                {sharing && Number.isFinite(call.playbackMs) && (
-                  <small>Last speech to playback confirmation · ~{call.playbackMs} ms</small>
-                )}
-                {!sharing && call.captionsEnabled && <button disabled={!connected || call.muted} onClick={() => toggleTranslation(false)}>
-                  Use cloud translation
-                </button>}
-              </>}
-              {call.captionsEnabled && !sharing && <small>{call.captionProvider === 'cloudflare'
-                ? 'Cloud translation sends your speech and text to Cloudflare.'
-                : 'Cloud translation sends audio to Deepgram and text to Google Cloud.'}</small>}
-              {(sharing || call.translationOnly) && (
-                <button className="button" onClick={useOriginalVoice}>
-                  {call.translationOnly ? 'Use original voice' : 'Stop sharing captions'}
-                </button>
-              )}
-            </section>
-          ) : <small>Voice translation is unavailable on this server. Original audio is on.</small>}
-          {call.captionMessage && <p className="notice error" role="status">{call.captionMessage}</p>}
+          <div className="live-person">
+            <Avatar name={peer.name} className="halo" />
+            <div><h1>{peer.name}</h1><small>{languageName(peer.language)}</small></div>
+            <Wave />
+          </div>
+          <VoiceControl key={call.id} call={call} start={toggleTranslation} stop={useOriginalVoice} />
           {call.voiceError && <div className="notice error" role="alert">{call.voiceError}
             {call.canRetry && <button onClick={retryVoice}>Retry audio</button>}
           </div>}

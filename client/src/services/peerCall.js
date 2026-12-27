@@ -57,6 +57,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
   let signalTimer;
   let reconnectBy = 0;
   let makingOffer = false;
+  let lastRestart = -Infinity;
   let translations;
   const label = 'vt-translations-v1';
 
@@ -161,12 +162,14 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
   }
 
   async function sendRestartOffer() {
-    if (closed || !outgoing || !socket.connected || makingOffer || pc?.signalingState !== 'stable') return;
+    // Both peers can notice a handoff. Coalesce requests before the server's 2.5s limit.
+    if (closed || !outgoing || !socket.connected || makingOffer || pc?.signalingState !== 'stable' ||
+        performance.now() - lastRestart < 3000) return;
     makingOffer = true;
+    lastRestart = performance.now();
     try {
-      const { rtc } = await getCallConfig();
-      if (closed || !socket.connected || pc.signalingState !== 'stable') return;
-      pc.setConfiguration(rtc);
+      // TURN credentials last three hours, longer than the two-hour call limit.
+      // Reuse the peer's configuration while the network is unstable.
       const revision = generation + 1;
       iceReady = false;
       localCandidates = [];
@@ -176,10 +179,6 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       await requestSignal(socket, 'call-reoffer', { id, generation: revision, offer: pc.localDescription });
       if (!closed) enableIce();
     } catch (error) {
-      if (!closed && pc.signalingState === 'stable') {
-        // A failed config fetch can be retried by the recovery timer.
-        return;
-      }
       if (!closed && socket.connected) onFailure(error.message);
     } finally {
       makingOffer = false;
@@ -262,9 +261,6 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     restart: sendRestartOffer,
     async receiveRestart({ generation: revision, offer }) {
       if (closed || outgoing || !established || revision <= generation) return;
-      const { rtc } = await getCallConfig();
-      if (closed) return;
-      pc.setConfiguration(rtc);
       generation = revision;
       iceReady = false;
       localCandidates = [];

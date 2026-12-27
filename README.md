@@ -6,7 +6,7 @@ VoiceTranslate supports one-to-one voice calls and optional spoken translations.
 
 Use version 1.4.0 or later on both endpoints. The speaker needs Android 13 or later, a compatible on-device speech service, the offline speech pack for their language and microphone access. The listener needs a system TTS voice in the target language. Android prioritizes installed offline voices. Calls still need connectivity for signaling and WebRTC.
 
-Choose different profile languages, connect a call and press **Translate on this phone**. Each speaker controls their own microphone. First use can download the required translation model using mobile data. Wait for the on-device confirmation before speaking. The app sends translated text directly to the other device. **Use cloud translation** opts into server processing separately.
+Choose different profile languages, connect a call and press **Translate my voice**. Each speaker controls their own microphone. Version 1.5.1 checks the phone's offline speech support first. If available, choose **Start translation** to use the phone (first use may download models). Otherwise **Allow and translate** opts into online speech processing for this call. Wait for **Translating** before speaking. To stop, tap the translation status and confirm **Switch to my voice**. A failed translation does not turn original audio back on.
 
 The timing estimate measures from the last detected voiced frame to receipt of a playback-start acknowledgment on the same device clock. It includes the return network trip. Noise and overlapping speech can distort this estimate. Test both directions on two physical phones after model installation.
 

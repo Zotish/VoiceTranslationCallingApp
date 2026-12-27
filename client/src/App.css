@@ -81,6 +81,41 @@ h2 + ul { margin-top: 10px; }
 .portrait { text-align: center; margin-block: auto; overflow-wrap: anywhere; display: grid; justify-items: center; gap: 10px; }
 .portrait p, .call-timer { font-size: 14px; color: var(--soft); }
 .call-timer { font-variant-numeric: tabular-nums; }
+.workspace.live-call {
+  padding-block: max(24px, env(safe-area-inset-top)) max(36px, env(safe-area-inset-bottom));
+  gap: clamp(12px, 2.5dvh, 24px);
+}
+.call-meta { display: flex; align-items: center; justify-content: space-between; }
+.call-meta small { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.call-meta small::before { content: ''; height: 8px; width: 8px; border-radius: 50%; background: #c58724; }
+.call-meta .linked::before { background: #2d9967; }
+.live-person { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-block: auto 0; text-align: center; }
+.live-person h1 { overflow-wrap: anywhere; font-size: clamp(25px, 7vw, 32px); letter-spacing: -1px; }
+.live-person small { font-size: 15px; margin-top: 5px; }
+.live-person .wave svg { width: 92px; height: 38px; }
+.voice-control { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.voice-control > .button { width: min(100%, 300px); border-radius: 99px; }
+.voice-active { background: var(--tint); color: var(--key); }
+.voice-resume { font-size: 13px; margin-top: -6px; }
+.voice-dialog { border: 0; border-radius: 24px; background: var(--paper); color: var(--ink);
+  width: min(380px, 90vw); padding: 24px 22px 12px; text-align: left; }
+.voice-dialog::backdrop { background: #0b231d66; backdrop-filter: blur(4px); }
+.voice-dialog .form-stack { gap: 12px; }
+.voice-dialog h2 { font-size: 21px; }
+.voice-dialog p, .voice-dialog strong { font-size: 14px; line-height: 1.5; }
+.voice-dialog p { color: var(--soft); }
+.voice-dialog .primary { margin-top: 8px; }
+.live-call .push { position: sticky; bottom: 0; background: var(--bg); padding-block: 12px; }
+.compact-call .live-person { flex-direction: row; text-align: left; margin: 0; }
+.compact-call .avatar.halo { height: 48px; width: 48px; margin: 0; font-size: 17px; box-shadow: none; }
+.compact-call .live-person h1 { font-size: 19px; letter-spacing: -.4px; }
+.compact-call .live-person small { margin-top: 2px; font-size: 13px; }
+.compact-call .wave { display: none; }
+@media (max-height: 645px) {
+  .live-call .live-person .avatar.halo { width: 62px; height: 62px; font-size: 21px; margin: 10px 0; box-shadow: none; }
+  .live-person .wave { display: none; }
+  .workspace.live-call { padding-block: 16px 24px; gap: 12px; }
+}
 .avatar.halo {
   margin: 26px auto;
   height: 96px;

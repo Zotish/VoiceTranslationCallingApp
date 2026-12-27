@@ -99,16 +99,18 @@ public final class MainActivity extends Activity {
         updates = new AppUpdates(this);
         browser = new WebView(this);
         browser.setBackgroundColor(0xfffafcf9);
-        browser.setFitsSystemWindows(true);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.setBackgroundColor(0xfffafcf9);
+        frame.addView(browser);
         if (android.os.Build.VERSION.SDK_INT >= 35) {
-            browser.setOnApplyWindowInsetsListener((view, insets) -> {
+            frame.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets pad = insets.getInsets(android.view.WindowInsets.Type.systemBars()
                     | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
                 view.setPadding(pad.left, pad.top, pad.right, pad.bottom);
                 return android.view.WindowInsets.CONSUMED;
             });
         }
-        setContentView(browser);
+        setContentView(frame);
         WebSettings settings = browser.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
