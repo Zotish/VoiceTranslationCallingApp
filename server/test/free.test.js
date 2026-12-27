@@ -29,6 +29,13 @@ test('a dropped negative must not reach speech, including on the backup model', 
   assert.equal(responses.length, 0);
 });
 
+test('ambiguous spoken commands are never sent to either translation model', async t => {
+  const fetch = t.mock.method(global, 'fetch', assert.fail);
+  await assert.rejects(translate('আজকের মিটুতা কেন্শেল, কোরোনা,', 'bn', 'en'), /Unclear negative/);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(normalizeBangla('কল কোরোনা।'), 'কল কোরো না।');
+});
+
 test('an uncertain result does not become an invented spoken translation', async t => {
   const fetch = t.mock.method(global, 'fetch', async () => Response.json({ success: true, result: { response: '[UNCLEAR]' } }));
   await assert.rejects(translate('অস্পষ্ট', 'bn', 'en'), { code: 'UNCLEAR' });

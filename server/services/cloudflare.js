@@ -1,5 +1,5 @@
 const { oggOpus } = require('./oggOpus');
-const { normalizeBangla, validEnglish } = require('./bangla');
+const { normalizeBangla, validEnglish, ambiguousCommand } = require('./bangla');
 
 async function request(model, input, signal, timeoutMs) {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -80,6 +80,7 @@ const hints = {
 async function translate(text, source, target, signal, topic = 'general') {
   const bangla = source === 'bn' && target === 'en';
   if (bangla) text = normalizeBangla(text);
+  if (bangla && ambiguousCommand(text)) throw new Error('Unclear negative instruction');
   const checked = output => {
     if (bangla && !validEnglish(text, output)) throw new Error('Meaning check failed');
     return output;
