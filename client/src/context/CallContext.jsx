@@ -13,6 +13,7 @@ const endMessages = {
   cancelled: 'The caller cancelled.',
   disconnected: 'The call disconnected.',
   unreachable: 'Could not establish the audio connection.',
+  'backup-limit': 'Backup audio limit reached. Try a direct call on another network.',
   limit: 'The call reached its two-hour limit.',
   ended: 'Call ended.'
 };
@@ -43,6 +44,7 @@ export function CallProvider({ children }) {
   }, []);
 
   const stopCaptions = useCallback((session, message = '', notify = true) => {
+    clearTimeout(session.warningTimer);
     clearTimeout(session.resumeTimer);
     session.resumeTranslation = false;
     const capture = session.capture;
@@ -349,7 +351,12 @@ export function CallProvider({ children }) {
       'call-reanswer': dispatch((peer, data) => peer.receiveRestartAnswer(data)),
       'caption-text': dispatch((peer, caption, session) => receive(session, caption)),
       'caption-use-pcm': dispatch((peer, data, session) => session.capture?.usePcm()),
-      'caption-warning': dispatch((peer, { message }) => updateView(peer.id, { captionMessage: message })),
+      'caption-warning': dispatch((peer, { message }, session) => {
+        if (!session.capture || session.local) return;
+        clearTimeout(session.warningTimer);
+        updateView(peer.id, { captionMessage: message });
+        session.warningTimer = setTimeout(() => updateView(peer.id, { captionMessage: '' }), 3500);
+      }),
       'caption-error': dispatch((peer, { message }, session) => {
         if (!session.local) stopCaptions(session, message);
       }),

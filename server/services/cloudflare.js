@@ -37,9 +37,10 @@ async function infer(model, input, signal, timeoutMs = 3200, attempts = 1) {
   }
 }
 
+const languages = new Intl.DisplayNames(['en'], { type: 'language' });
 async function translate(text, source, target, signal) {
-  if ((source === 'bn' && target === 'en') || (source === 'en' && target === 'bn')) {
-    const direction = source === 'bn' ? 'Bengali into natural English' : 'English into Bengali using Bengali script';
+  if (target === 'en' || (source === 'en' && target === 'bn')) {
+    const direction = target === 'en' ? languages.of(source) + ' into natural English' : 'English into Bengali using Bengali script';
     try {
       const result = await infer('meta/llama-3.3-70b-instruct-fp8-fast', {
         messages: [
@@ -48,7 +49,7 @@ async function translate(text, source, target, signal) {
         ],
         temperature: 0,
         max_tokens: 160
-      }, signal, 2600);
+      }, signal, 1900);
       const output = result.choices?.[0]?.message?.content ?? result.response;
       if (result.choices?.[0]?.finish_reason !== 'length' && typeof output === 'string' && output.trim() && output.length < 1500 &&
           (target === 'bn' ? /[\u0980-\u09ff]/ : /[a-z]/i).test(output)) return output.trim();
@@ -56,8 +57,11 @@ async function translate(text, source, target, signal) {
       if (signal?.aborted || ['QUOTA', 'AUTH'].includes(error.code)) throw error;
     }
   }
-  const result = await infer('meta/m2m100-1.2b', { text, source_lang: source, target_lang: target }, signal, 2600);
+  const result = await infer('meta/m2m100-1.2b', { text, source_lang: source, target_lang: target }, signal, 1700);
   if (!result.translated_text?.trim()) throw new Error('Missing translation');
+  if (target === 'en' && /\p{Letter}/u.test(text) && !/[a-z]/i.test(result.translated_text)) {
+    throw new Error('No English translation');
+  }
   return result.translated_text.trim();
 }
 
@@ -112,10 +116,11 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
     return infer('openai/whisper-large-v3-turbo', {
       audio: wav(phrase, sampleRate), language, task: 'transcribe',
       ...(language === 'bn' ? { initial_prompt: 'বাংলাদেশের কথ্য বাংলা ভাষায় ফোনে কথোপকথন।' } : {})
-    }, requestSignal, 5000, 2).then(async result => {
+    }, requestSignal, 2200, 2).then(async result => {
       const recognized = performance.now();
       const text = result.text?.trim();
-      if (!text || requestSignal.aborted) return {};
+      if (requestSignal.aborted) return {};
+      if (!text) throw new Error('No speech recognized');
       const prepared = await prepareTranslation?.(text.slice(0, 1000), requestSignal);
       console.info('Voice timing (ms)', Math.round(recognized - started), Math.round(performance.now() - recognized));
       return { text, prepared };
@@ -130,15 +135,29 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
     previewAttempts = 0;
     chunks = [];
     bytes = voiced = silence = 0;
-    if (!phrase || signal.aborted) return;
+    if (!phrase || signal.aborted) {
+      early?.controller.abort();
+      return;
+    }
     if (pending >= 3) {
+      early?.controller.abort();
       onWarning('Translation is catching up. Please repeat that phrase.');
       return;
     }
     pending++;
-    const recognition = early?.task ?? recognize(phrase, signal);
+    // A stalled request must not hold every later phrase behind both provider retries.
+    const job = early?.controller ?? new AbortController();
+    const recognition = early?.task ?? recognize(phrase, AbortSignal.any([signal, job.signal]));
+    let deadline;
+    const expiry = new Promise(resolve => {
+      deadline = setTimeout(() => {
+        resolve({ error: new Error('Phrase expired') });
+        job.abort();
+      }, 4800);
+    });
+    const outcome = Promise.race([recognition, expiry]).finally(() => clearTimeout(deadline));
     delivery = delivery.then(async () => {
-      const { text, prepared, error } = await recognition;
+      const { text, prepared, error } = await outcome;
       if (error) throw error;
       if (!signal.aborted && text) await onText(text, signal, prepared);
     }).catch(error => {
@@ -187,7 +206,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       else {
         // After a false start allow one more preview with a longer pause threshold.
         const threshold = previewAttempts === 0 ? 0.08 : 0.16;
-        if ((language === 'bn' || language === 'en') && !preview && previewAttempts < 2 && pending < 3 &&
+        if (!preview && previewAttempts < 2 && pending < 3 &&
             silence >= threshold * bytesPerSecond && voiced >= 0.4 * bytesPerSecond) {
           previewAttempts++;
           const early = new AbortController();

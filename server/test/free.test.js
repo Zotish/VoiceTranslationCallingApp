@@ -2,6 +2,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openStream, translate } = require('../services/cloudflare');
 
+test('a stalled phrase cannot indefinitely block the next completed phrase', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  t.mock.method(global, 'fetch', async (_, { signal }) => {
+    calls.push(signal);
+    if (calls.length === 1) return new Promise(() => {});
+    return Response.json({ success: true, result: { text: 'second' } });
+  });
+  const messages = [];
+  const stream = openStream({ language: 'hi', sampleRate: 16000, onText: text => messages.push(text),
+    onError: assert.fail, onWarning: () => messages.push('missed') });
+  for (let i = 0; i < 24; i++) stream.write(Buffer.alloc(3200, i % 12 < 5 ? 10 : 0));
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(4900);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages, ['missed', 'second']);
+  assert.equal(calls[0].aborted, true);
+  stream.close();
+});
+
 test('silence is skipped, speech is sent as WAV and translated, then capture stops', async t => {
   const calls = [];
   t.mock.method(global, 'fetch', async (url, options) => {

@@ -36,6 +36,28 @@ Run `npm test` in each package. The server integration test runs with temporary 
 
 ## Deploy
 
+### 1.6.0 network fallback
+
+Both clients must be upgraded. Direct WebRTC remains preferred. With no TURN account,
+the app can switch to an audio-only WebSocket backup over the existing service after
+5.5 seconds without an initial connection, or a sustained media disconnect. This is
+not a TURN server. It requires a working signaling connection and Web Crypto on both
+devices. A successful switch lasts until hangup. On-device translation needs the
+WebRTC data channel. If it drops, original audio remains gated until explicitly enabled.
+Online translation still requires separate consent.
+
+The server forwards encrypted 40 ms packets between the two accepted sockets, without
+recovery storage for audio. Ephemeral keys are exchanged over authenticated signaling;
+there is no separate identity verification. The gate is shared with the WebRTC sender.
+Cloud translation, when enabled, processes speech separately on the backend and Cloudflare.
+
+MAX_BACKUP_CALLS defaults to 4 simultaneous calls. MAX_BACKUP_MB defaults to a 512 MB
+application budget per UTC calendar month, reserved in 1 MB blocks in MongoDB. Set
+either to 0 to disable. This is a conservative packet estimate, not a billing guarantee.
+APK downloads, signaling, other services and provider billing periods are outside it.
+Monitor the Render workspace quota and restrict overages before a public launch.
+TURN_RELAY_ONLY disables this fallback so staging can test an actual TURN relay.
+
 ### Render combined service and Android 1.5
 
 Use [render.yaml](render.yaml) from the repo root. Use one instance with Node 24.
@@ -48,7 +70,8 @@ Keep JWT_SECRET stable between deploys. Never commit production environment file
   cloud streams for 60 seconds. This is a backoff, not a daily spending cap.
   The user can choose on-device translation if supported. Never silently unmute the original.
 - TURN_URLS and TURN_SHARED_SECRET also work in FREE_MVP mode. Without a relay,
-  direct calls can fail on restricted networks. Test UDP and TLS over TCP 443.
+  direct calls can fail on restricted networks. Test UDP and TLS over TCP 443, plus
+  the separate WebSocket backup with direct ICE blocked and TURN_RELAY_ONLY unset.
 - Optional incoming alerts use Firebase Cloud Messaging HTTP v1. Register Android package
   com.zotish.voicetranslate in Firebase. Put the public app settings in FCM_ANDROID_CONFIG
   as JSON with string fields appId, projectId, apiKey and senderId (project number).

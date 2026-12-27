@@ -5,6 +5,7 @@ const Contact = require('../models/Contact');
 const User = require('../models/User');
 const { canTranscribe } = require('./captions');
 const { isSupportedLanguage } = require('./translation');
+const { backupBudget } = require('./backupBudget');
 
 const RING_TIMEOUT_MS = 35000;
 const SIGNAL_TIMEOUT_MS = 15000;
@@ -30,6 +31,9 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
   const logWrites = new Set();
   const callAttempts = new Map();
   const cloudSessions = new Set();
+  const relayed = new Set();
+  const relayLimit = process.env.TURN_RELAY_ONLY === 'true' ? 0 : Number(process.env.MAX_BACKUP_CALLS ?? 4) || 0;
+  const relayBudget = backupBudget();
   const maxCloud = Math.max(1, Number(process.env.MAX_CLOUD_STREAMS) || 8);
   let quotaUntil = 0;
   let closing = false;
@@ -73,6 +77,8 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
 
   function finish(call, reason) {
     if (!byId.delete(call.id)) return;
+    relayed.delete(call.id);
+    clearTimeout(call.backupTimer);
     clearTimeout(call.timeout);
     notify(call, 'cancel');
     for (const p of [call.caller, call.callee]) {
@@ -275,6 +281,54 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
       return participantOf(call) ? accepted : failure('The call has ended.');
     });
 
+    function offerBackup(call) {
+      if (!call.requestedBackup || !call.caller.key || !call.callee.key ||
+          relayed.has(call.id) || relayed.size >= relayLimit) return;
+      relayed.add(call.id);
+      call.backupTimer = setTimeout(() => {
+        if (!call.backupActive) relayed.delete(call.id);
+      }, 10000);
+      emitTo(call.caller, 'backup-offer', { id: call.id, key: call.callee.key });
+      emitTo(call.callee, 'backup-offer', { id: call.id, key: call.caller.key });
+    }
+
+    socket.on('backup-key', payload => {
+      const { id, key } = payload || {};
+      const state = active(id);
+      if (!state || state.me.key || typeof key !== 'string' || !/^[A-Za-z0-9+/]{87}=$/.test(key)) return;
+      state.me.key = key;
+      offerBackup(state.call);
+    });
+    socket.on('backup-request', payload => {
+      const state = active(payload?.id);
+      if (!state || !state.me.key) return;
+      state.call.requestedBackup = true;
+      offerBackup(state.call);
+    });
+    socket.on('backup-ready', async payload => {
+      const state = active(payload?.id);
+      if (!state || !relayed.has(state.call.id) || state.call.backupActive) return;
+      state.me.backupReady = true;
+      if (!state.peer.backupReady || state.call.activating) return;
+      state.call.activating = true;
+      const available = await relayBudget.available();
+      state.call.activating = false;
+      if (!available || !relayed.has(state.call.id) || byId.get(state.call.id) !== state.call) return;
+      state.call.backupActive = true;
+      clearTimeout(state.call.backupTimer);
+      for (const p of [state.me, state.peer]) emitTo(p, 'backup-active', { id: state.call.id });
+    });
+    socket.on('backup-audio', (id, packet) => {
+      const state = active(id);
+      if (!state?.call.backupActive || (state.me.caption && state.me.profile.language !== state.peer.profile.language) ||
+          typeof packet !== 'string' ||
+          packet.length !== 892 || !/^[a-zA-Z0-9+/]{891}=$/.test(packet)) return;
+      const budget = state.me.relayBudget ??= { bytesPerMs: 1, credit: 400, updatedAt: performance.now() };
+      if (!consumeCredit(budget, 40)) return;
+      if (!relayBudget.take()) return finish(state.call, 'backup-limit');
+      io.sockets.sockets.get(state.peer.socketId)?.volatile.emit('backup-audio', id, packet);
+    });
+
     socket.on('call-connected', payload => {
       const { id } = payload || {};
       const state = active(id);
@@ -348,7 +402,9 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
         return failure('Voice translation is unavailable.');
       }
       const { call, me, peer } = state;
-      if (!canTranscribe(me.profile.language)) return failure('Voice translation is unavailable in your language.');
+      if (process.env.FREE_MVP !== 'true' && !canTranscribe(me.profile.language)) {
+        return failure('Voice translation is unavailable in your language.');
+      }
       if (Date.now() < quotaUntil) return failure('Cloud translation is cooling down. Try on-device translation.');
       if (cloudSessions.size >= maxCloud) return failure('Cloud translation is busy. Try again shortly.');
       if (me.caption || Date.now() - lastCaptionStart < 1500) return failure('Wait a moment and try again.');
@@ -362,16 +418,17 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
       const recent = new Map();
       async function prepareTranslation(original, signal) {
         if (source === target) return { text: original, translated: false };
-        if (recent.has(original)) return recent.get(original);
+        const cached = recent.get(original);
+        if (cached && !cached.signal?.aborted) return cached.task;
         const task = translate(original, source, target, signal)
           .then(text => ({ text, translated: true }))
           .catch(error => {
-            recent.delete(original);
+            if (recent.get(original)?.task === task) recent.delete(original);
             if (error.code === 'QUOTA' || error.code === 'AUTH') throw error;
             return { text: original, translated: false };
           });
         if (recent.size >= 24) recent.delete(recent.keys().next().value);
-        recent.set(original, task);
+        recent.set(original, { task, signal });
         return task;
       }
       try {

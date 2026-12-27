@@ -23,6 +23,7 @@ function getIceConfig(userId) {
     const credential = createHmac('sha1', secret).update(username).digest('base64');
     iceServers.push({ urls, username, credential });
   }
+  if (!relayOnly) iceServers.push({ urls: 'stun:stun.cloudflare.com:3478' });
   return { iceServers, iceTransportPolicy: relayOnly ? 'relay' : 'all' };
 }
 

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { startLiveSpeech } = require('../services/liveSpeech');
 
-function setup() {
+function setup(language = 'en') {
   const socket = new EventEmitter();
   const frames = [];
   const heard = [];
@@ -12,7 +12,7 @@ function setup() {
   socket.send = data => frames.push(data);
   socket.close = () => { socket.readyState = 3; };
   const stream = startLiveSpeech({
-    language: 'en', sampleRate: 16000, onError: assert.fail, onWarning: assert.fail,
+    language, sampleRate: 16000, onError: assert.fail, onWarning: assert.fail,
     prepareTranslation: async text => { translated.push(text); return { text, translated: true }; },
     onText: (text, signal, result) => heard.push(result.text)
   }, () => socket);
@@ -53,9 +53,31 @@ test('revised speech replaces interim text and closing cancels pending playback'
   assert.equal(socket.readyState, 3);
 });
 
-test('Bengali skips the unsupported streaming model entirely', () => {
-  const stream = startLiveSpeech({ language: 'bn', sampleRate: 16000 }, assert.fail);
+test('a wrong-script Bengali final replays the buffered speech through language-pinned recognition', async t => {
+  const request = t.mock.method(global, 'fetch', async (_, options) => {
+    assert.equal(JSON.parse(options.body).language, 'bn');
+    return Response.json({ success: true, result: { text: 'তুমি কেমন আছো?' } });
+  });
+  const { stream, result, heard, translated } = setup('bn');
+  for (let i = 0; i < 5; i++) stream.write(Buffer.alloc(3200, 10));
+  result('Wrong language', false);
+  result('Wrong language', true);
+  for (let i = 0; i < 6; i++) stream.write(Buffer.alloc(3200));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(request.mock.callCount(), 1);
+  assert.deepEqual(heard, ['তুমি কেমন আছো?']);
+  assert.deepEqual(translated, heard);
   stream.close();
+});
+
+test('confirmed non-English streams use the selected language without waiting for batch ASR', async () => {
+  for (const [lang, phrase] of [['bn', 'হ্যালো'], ['hi', 'नमस्ते'], ['es', 'Buenos días'], ['ar', 'مرحبا']]) {
+    const { stream, result, heard } = setup(lang);
+    result(phrase, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(heard, [phrase]);
+    stream.close();
+  }
 });
 
 test('slow network delivery alone does not switch speech models', async t => {

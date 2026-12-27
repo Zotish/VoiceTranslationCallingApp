@@ -1,5 +1,6 @@
 import { getCallConfig } from './api';
 import { bindTranslations } from './localSpeech';
+import { backupKeys, backupAudio } from './backupAudio';
 
 // Recognition reads the microphone. WebRTC only sees a separately gated copy.
 export function routeMicrophone(pc, microphone) {
@@ -16,6 +17,7 @@ export function routeMicrophone(pc, microphone) {
     throw error;
   }
   return {
+    outbound,
     setMuted(muted) {
       microphone.enabled = !muted;
       sync();
@@ -59,6 +61,12 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
   let makingOffer = false;
   let lastRestart = -Infinity;
   let translations;
+  let backupTimer;
+  let keys;
+  let backup;
+  let usingBackup = false;
+  let backupEnabled = false;
+  let preparingBackup = false;
   const label = 'vt-translations-v1';
 
   function attach(channel) {
@@ -69,12 +77,52 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     translations = bindTranslations(channel, onChannel, onTranslation, onTiming);
   }
 
-  const connected = () => pc?.connectionState === 'connected';
+  const connected = () => usingBackup || pc?.connectionState === 'connected';
+
+  function requestBackup(delay) {
+    if (!backupEnabled || backupTimer || usingBackup || closed) return;
+    backupTimer = window.setTimeout(() => {
+      backupTimer = null;
+      if (!closed && !connected() && keys && socket.connected) socket.emit('backup-request', { id });
+    }, delay);
+  }
+
+  async function offerBackup({ id: callId, key }) {
+    if (closed || usingBackup || preparingBackup || callId !== id || !keys) return;
+    preparingBackup = true;
+    try {
+      if (!backup) {
+        const secret = await keys.connect(key);
+        if (closed) return;
+        backup = backupAudio({ socket, id, outgoing, key: secret, track: audioRoute.outbound, onFailure });
+        await backup.ready;
+      }
+      if (!closed && socket.connected) socket.emit('backup-ready', { id });
+    } catch {
+      backup?.close();
+      backup = null;
+    } finally {
+      preparingBackup = false;
+    }
+  }
+
+  function activateBackup({ id: callId }) {
+    if (closed || usingBackup || callId !== id || !backup) return;
+    usingBackup = true;
+    translations?.close();
+    onChannel(false);
+    onTrack(null);
+    pc.ontrack = pc.onconnectionstatechange = pc.onicecandidate = null;
+    pc.close();
+    backup.activate();
+    linkStateChanged();
+  }
 
   function networkRestored() {
     if (closed || !established || connected() || !socket.connected) return;
     window.clearTimeout(restartTimer);
     restartTimer = null;
+    requestBackup(3200);
     scheduleRecovery(0);
   }
 
@@ -102,6 +150,8 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
   function linkStateChanged() {
     if (closed || !established) return;
     if (connected()) {
+      window.clearTimeout(backupTimer);
+      backupTimer = null;
       reconnectBy = 0;
       window.clearTimeout(restartTimer);
       restartTimer = null;
@@ -109,6 +159,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       onState('connected');
     } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
       onState('reconnecting');
+      requestBackup(pc.connectionState === 'failed' ? 500 : 3600);
       scheduleRecovery(pc.connectionState === 'failed' ? 0 : 2500);
     }
   }
@@ -140,6 +191,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     if (closed) return null;
 
     pc = new RTCPeerConnection(config.rtc);
+    backupEnabled = Boolean(config.backupAudio && window.crypto?.subtle && window.AudioContext);
     const audioTrack = stream.getAudioTracks()[0];
     if (!audioTrack) throw new Error('No microphone is available.');
     audioTrack.onended = () => onFailure('Your microphone was disconnected.');
@@ -163,7 +215,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
 
   async function sendRestartOffer() {
     // Both peers can notice a handoff. Coalesce requests before the server's 2.5s limit.
-    if (closed || !outgoing || !socket.connected || makingOffer || pc?.signalingState !== 'stable' ||
+    if (closed || usingBackup || !outgoing || !socket.connected || makingOffer || pc?.signalingState !== 'stable' ||
         performance.now() - lastRestart < 3000) return;
     makingOffer = true;
     lastRestart = performance.now();
@@ -179,7 +231,10 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       await requestSignal(socket, 'call-reoffer', { id, generation: revision, offer: pc.localDescription });
       if (!closed) enableIce();
     } catch (error) {
-      if (!closed && socket.connected) onFailure(error.message);
+      if (!closed && !usingBackup && socket.connected) {
+        if (keys) requestBackup(0);
+        else onFailure(error.message);
+      }
     } finally {
       makingOffer = false;
     }
@@ -205,9 +260,19 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
 
   function beginMedia() {
     established = true;
+    if (backupEnabled) {
+      socket.on('backup-offer', offerBackup);
+      socket.on('backup-active', activateBackup);
+      backupKeys().then(pair => {
+        if (closed) return;
+        keys = pair;
+        if (socket.connected) socket.emit('backup-key', { id, key: keys.publicKey });
+      }).catch(() => { backupEnabled = false; });
+    }
     if (connected()) linkStateChanged();
     else {
       onState('connecting');
+      requestBackup(5500);
       scheduleRecovery(7000);
     }
   }
@@ -251,7 +316,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       if (!closed) beginMedia();
     },
     async receiveIce(packet) {
-      if (closed || packet.generation < remoteGeneration || !packet.candidate) return;
+      if (closed || usingBackup || packet.generation < remoteGeneration || !packet.candidate) return;
       if (!pc?.remoteDescription || packet.generation > remoteGeneration) {
         if (remoteCandidates.length < 128) remoteCandidates.push(packet);
         return;
@@ -260,7 +325,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     },
     restart: sendRestartOffer,
     async receiveRestart({ generation: revision, offer }) {
-      if (closed || outgoing || !established || revision <= generation) return;
+      if (closed || usingBackup || outgoing || !established || revision <= generation) return;
       generation = revision;
       iceReady = false;
       localCandidates = [];
@@ -272,7 +337,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       if (!closed) enableIce();
     },
     async receiveRestartAnswer({ generation: revision, answer }) {
-      if (closed || !outgoing || generation !== revision || pc?.signalingState !== 'have-local-offer') return;
+      if (closed || usingBackup || !outgoing || generation !== revision || pc?.signalingState !== 'have-local-offer') return;
       await installRemote(answer, revision);
     },
     signalingLost() {
@@ -285,12 +350,20 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       window.clearTimeout(signalTimer);
       await requestSignal(socket, 'call-status', { id });
       if (closed) return;
+      if (keys && !usingBackup) socket.emit('backup-key', { id, key: keys.publicKey });
+      if (backup && !usingBackup && !preparingBackup) socket.emit('backup-ready', { id });
       if (connected()) linkStateChanged();
       else networkRestored();
     },
     close() {
       if (closed) return;
       closed = true;
+      window.clearTimeout(backupTimer);
+      if (backupEnabled) {
+        socket.off('backup-offer', offerBackup);
+        socket.off('backup-active', activateBackup);
+      }
+      backup?.close();
       audioRoute?.close();
       window.removeEventListener('online', networkRestored);
       navigator.connection?.removeEventListener?.('change', networkRestored);

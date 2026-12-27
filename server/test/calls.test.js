@@ -8,6 +8,7 @@ const { io: connect } = require('socket.io-client');
 const { createServer } = require('../index');
 const { getIceConfig } = require('../services/ice');
 const { createPush } = require('../services/push');
+const { backupBudget } = require('../services/backupBudget');
 
 function nextEvent(socket, name, filter = () => true) {
   return new Promise((resolve, reject) => {
@@ -168,10 +169,32 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   a.emit('call-connected', { id });
   b.emit('call-connected', { id });
 
+  const keyA = Buffer.alloc(65, 1).toString('base64');
+  const keyB = Buffer.alloc(65, 2).toString('base64');
+  const offerA = nextEvent(a, 'backup-offer');
+  const offerB = nextEvent(b, 'backup-offer');
+  a.emit('backup-key', { id, key: keyA });
+  a.emit('backup-request', { id });
+  b.emit('backup-key', { id, key: keyB });
+  assert.equal((await offerA).key, keyB);
+  assert.equal((await offerB).key, keyA);
+  const activated = nextEvent(a, 'backup-active');
+  a.emit('backup-ready', { id });
+  b.emit('backup-ready', { id });
+  await activated;
+  const audio = once(b, 'backup-audio', { signal: AbortSignal.timeout(3000) });
+  const frame = Buffer.alloc(668, 9).toString('base64');
+  busyTab.emit('backup-audio', id, Buffer.alloc(668, 7).toString('base64'));
+  a.emit('backup-audio', id, frame);
+  assert.deepEqual(await audio, [id, frame]);
+
   assert.equal((await request(a, 'caption-start', { sampleRate: 16000 })).opus, true);
   assert.equal((await request(b, 'caption-start', { sampleRate: 16000 })).ok, true);
   const receivedA = nextEvent(a, 'caption-text', event => !event.yours);
   const receivedB = nextEvent(b, 'caption-text', event => !event.yours);
+  let leaked = false;
+  b.on('backup-audio', () => { leaked = true; });
+  a.emit('backup-audio', id, frame);
   const Opus = require('opusscript');
   const encoder = new Opus(16000, 1, Opus.Application.VOIP);
   const packet = encoder.encode(Buffer.alloc(1280), 640);
@@ -184,6 +207,7 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   assert.equal(toB.text, 'en caption for Bangla phrase');
   assert.equal('original' in toA, false);
   assert.equal('original' in toB, false);
+  assert.equal(leaked, false);
   assert.equal(speechFrames.length, 2);
   assert.equal(speechFrames.find(frame => frame.language === 'bn').bytes, 1280);
   const failed = nextEvent(a, 'caption-text', event => !event.yours);
@@ -221,4 +245,11 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
     assert.equal(history.body.length, 1);
     assert.equal(history.body[0].callId, id);
   }
+  // One block was already reserved by the backup connection.
+  assert.equal(await backupBudget(1).available(), false);
+  const extra = backupBudget(2);
+  assert.ok(await extra.available());
+  for (let i = 0; i < 800; i++) assert.ok(extra.take());
+  assert.equal(extra.take(), false);
+  assert.equal(await extra.available(), false);
 });

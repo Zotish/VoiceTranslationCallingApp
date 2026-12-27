@@ -32,7 +32,7 @@ export function voiceOutput(onPlaying, onError) {
   }
 
   function nativeStart({ detail }) {
-    if (!closed && active?.id === detail) active.onStart?.();
+    if (!closed && active?.id === detail) active.started();
   }
 
   function cancel() {
@@ -51,7 +51,13 @@ export function voiceOutput(onPlaying, onError) {
       finish(id, false);
     };
     const duration = Math.max(20000, text.length * 200);
-    active = { id, onStart, timer: setTimeout(timeout, duration) };
+    function started() {
+      if (closed || active?.id !== id) return;
+      onStart?.();
+      clearTimeout(active.timer);
+      active.timer = setTimeout(timeout, duration);
+    }
+    active = { id, started, timer: setTimeout(timeout, 4500) };
     onPlaying(true);
     try {
       if (native) {
@@ -66,12 +72,7 @@ export function voiceOutput(onPlaying, onError) {
       if (voice) utterance.voice = voice;
       else if (voices.length) return finish(id, false);
       active.utterance = utterance;
-      utterance.onstart = () => {
-        if (active?.id !== id) return;
-        onStart?.();
-        clearTimeout(active.timer);
-        active.timer = setTimeout(timeout, duration);
-      };
+      utterance.onstart = started;
       utterance.onend = () => finish(id, true);
       utterance.onerror = () => finish(id, false);
       synth.speak(utterance);

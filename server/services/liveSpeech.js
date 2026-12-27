@@ -1,6 +1,14 @@
 const WebSocket = require('ws');
 const { openStream } = require('./cloudflare');
 
+// Some hosted streaming endpoints silently default to English for unsupported tags.
+const scripts = {
+  bn: /\p{Script=Bengali}/u, hi: /\p{Script=Devanagari}/u, ta: /\p{Script=Tamil}/u,
+  ar: /\p{Script=Arabic}/u, ru: /\p{Script=Cyrillic}/u, th: /\p{Script=Thai}/u,
+  zh: /\p{Script=Han}/u, ja: /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u,
+  ko: /\p{Script=Hangul}/u
+};
+
 function connect(language, sampleRate) {
   const params = new URLSearchParams({
     language, encoding: 'linear16', sample_rate: String(sampleRate),
@@ -17,11 +25,12 @@ function connect(language, sampleRate) {
 
 function startLiveSpeech(options, dial = connect) {
   const { language, sampleRate, onText, onError, onWarning, prepareTranslation } = options;
-  // The hosted streaming model misidentifies Bengali. Use language-pinned Whisper there.
-  if (language !== 'en' || process.env.STREAM_SPEECH === 'false') return openStream(options);
+  if (language === 'ur' || process.env.STREAM_SPEECH === 'false') return openStream(options);
   const controller = new AbortController();
   const { signal } = controller;
-  const socket = dial(language, sampleRate);
+  let socket;
+  try { socket = dial(language, sampleRate); }
+  catch { return openStream(options); }
   const bytesPerSecond = sampleRate * 2;
   let fallback;
   let lead = [];
@@ -70,7 +79,13 @@ function startLiveSpeech(options, dial = connect) {
   function switchToBatch(reason) {
     if (signal.aborted || fallback) return;
     console.warn('Speech stream fallback', language, reason);
-    fallback = openStream(options);
+    fallback = openStream({
+      ...options,
+      onText: async (...args) => {
+        await delivery;
+        if (!signal.aborted) return onText(...args);
+      }
+    });
     disconnect();
     for (const frame of buffer) fallback.write(frame);
     buffer = [];
@@ -98,6 +113,10 @@ function startLiveSpeech(options, dial = connect) {
     if (packet.type === 'Error' || packet.errors) return switchToBatch('provider error');
     const text = packet.channel?.alternatives?.[0]?.transcript?.trim().slice(0, 1000);
     if (!text || packet.type !== 'Results') return;
+    if (scripts[language] && /\p{Letter}/u.test(text) && !scripts[language].test(text)) {
+      if (packet.is_final) switchToBatch('unexpected transcript language');
+      return;
+    }
     if (!packet.is_final) {
       // Speak only a hypothesis confirmed by the final transcript.
       if (text !== interim) {
@@ -172,7 +191,7 @@ function startLiveSpeech(options, dial = connect) {
         // Start the timeout only after the recognizer has received a real pause.
         // Packet stalls during speech must not make us replay a partial sentence.
         if (quiet >= bytesPerSecond * 0.32 && !watchdog) {
-          watchdog = setTimeout(() => switchToBatch('no final transcript'), 1700);
+          watchdog = setTimeout(() => switchToBatch('no final transcript'), 1050);
         }
       }
       for (const part of [...lead, frame]) {

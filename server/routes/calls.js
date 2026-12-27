@@ -9,6 +9,8 @@ const router = express.Router();
 router.get('/config', authMiddleware, (req, res) => {
   res.json({
     opus: true,
+    backupAudio: process.env.TURN_RELAY_ONLY !== 'true' && Number(process.env.MAX_BACKUP_CALLS ?? 4) > 0 &&
+      Number(process.env.MAX_BACKUP_MB ?? 512) > 0,
     rtc: getIceConfig(req.user.id),
     captionsEnabled: req.app.locals.captionsEnabled,
     captionProvider: req.app.locals.freeMvp ? 'cloudflare' : 'deepgram'
