@@ -53,25 +53,30 @@ test('revised speech replaces interim text and closing cancels pending playback'
   assert.equal(socket.readyState, 3);
 });
 
-test('a wrong-script Bengali final replays the buffered speech through language-pinned recognition', async t => {
+test('Bengali bypasses the rejected streaming endpoint and pins the requested language', () => {
+  const stream = startLiveSpeech({ language: 'bn', sampleRate: 16000 }, assert.fail);
+  stream.close();
+});
+
+test('a wrong-script Hindi final replays the buffered speech through language-pinned recognition', async t => {
   const request = t.mock.method(global, 'fetch', async (_, options) => {
-    assert.equal(JSON.parse(options.body).language, 'bn');
-    return Response.json({ success: true, result: { text: 'তুমি কেমন আছো?' } });
+    assert.equal(JSON.parse(options.body).language, 'hi');
+    return Response.json({ success: true, result: { text: 'नमस्ते' } });
   });
-  const { stream, result, heard, translated } = setup('bn');
+  const { stream, result, heard, translated } = setup('hi');
   for (let i = 0; i < 5; i++) stream.write(Buffer.alloc(3200, 10));
   result('Wrong language', false);
   result('Wrong language', true);
   for (let i = 0; i < 6; i++) stream.write(Buffer.alloc(3200));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(request.mock.callCount(), 1);
-  assert.deepEqual(heard, ['তুমি কেমন আছো?']);
+  assert.deepEqual(heard, ['नमस्ते']);
   assert.deepEqual(translated, heard);
   stream.close();
 });
 
 test('confirmed non-English streams use the selected language without waiting for batch ASR', async () => {
-  for (const [lang, phrase] of [['bn', 'হ্যালো'], ['hi', 'नमस्ते'], ['es', 'Buenos días'], ['ar', 'مرحبا']]) {
+  for (const [lang, phrase] of [['hi', 'नमस्ते'], ['es', 'Buenos días'], ['ar', 'مرحبا']]) {
     const { stream, result, heard } = setup(lang);
     result(phrase, true);
     await new Promise(resolve => setImmediate(resolve));

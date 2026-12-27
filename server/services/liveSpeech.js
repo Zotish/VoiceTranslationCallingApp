@@ -3,7 +3,7 @@ const { openStream } = require('./cloudflare');
 
 // Some hosted streaming endpoints silently default to English for unsupported tags.
 const scripts = {
-  bn: /\p{Script=Bengali}/u, hi: /\p{Script=Devanagari}/u, ta: /\p{Script=Tamil}/u,
+  hi: /\p{Script=Devanagari}/u, ta: /\p{Script=Tamil}/u,
   ar: /\p{Script=Arabic}/u, ru: /\p{Script=Cyrillic}/u, th: /\p{Script=Thai}/u,
   zh: /\p{Script=Han}/u, ja: /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u,
   ko: /\p{Script=Hangul}/u
@@ -25,7 +25,8 @@ function connect(language, sampleRate) {
 
 function startLiveSpeech(options, dial = connect) {
   const { language, sampleRate, onText, onError, onWarning, prepareTranslation } = options;
-  if (language === 'ur' || process.env.STREAM_SPEECH === 'false') return openStream(options);
+  // The deployed Cloudflare Nova endpoint rejects the bn tag (HTTP 400).
+  if (['bn', 'ur'].includes(language) || process.env.STREAM_SPEECH === 'false') return openStream(options);
   const controller = new AbortController();
   const { signal } = controller;
   let socket;

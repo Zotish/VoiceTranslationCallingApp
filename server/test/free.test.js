@@ -2,6 +2,27 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openStream, translate } = require('../services/cloudflare');
 
+test('a slow Bengali recognizer uses one guarded backup and cancels the late result', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  t.mock.method(global, 'fetch', async (url, options) => {
+    calls.push({ url, signal: options.signal });
+    if (calls.length === 1) return new Promise(() => {});
+    return Response.json({ success: true, result: { text: 'কেমন আছো?' } });
+  });
+  const heard = [];
+  const stream = openStream({ language: 'bn', sampleRate: 16000, onText: text => heard.push(text),
+    onError: assert.fail, onWarning: assert.fail });
+  for (let i = 0; i < 12; i++) stream.write(Buffer.alloc(3200, i < 5 ? 10 : 0));
+  t.mock.timers.tick(1100);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /openai\/whisper$/);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.deepEqual(heard, ['কেমন আছো?']);
+  stream.close();
+});
+
 test('a stalled phrase cannot indefinitely block the next completed phrase', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const calls = [];
