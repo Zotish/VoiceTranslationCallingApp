@@ -10,7 +10,7 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_change_in_production';
 
 function generateToken(user) {
   return jwt.sign(
-    { id: user._id, email: user.email, name: user.name },
+    { id: user._id },
     JWT_SECRET,
     { expiresIn: '7d' }
   );
@@ -115,7 +115,7 @@ router.put('/profile', authMiddleware, async (req, res) => {
       update.language = language;
     }
 
-    const user = await User.findByIdAndUpdate(req.user.id, update, { new: true });
+    const user = await User.findByIdAndUpdate(req.user.id, update, { returnDocument: 'after' });
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json(safeUser(user));
   } catch (err) {
@@ -134,7 +134,7 @@ router.post('/link-telegram', authMiddleware, async (req, res) => {
     const user = await User.findByIdAndUpdate(
       req.user.id,
       { linkedTelegram: telegramUsername.trim().replace(/^@/, '') || null },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json(safeUser(user));
@@ -154,7 +154,7 @@ router.post('/link-whatsapp', authMiddleware, async (req, res) => {
     const user = await User.findByIdAndUpdate(
       req.user.id,
       { linkedWhatsapp: phoneNumber.trim() || null },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json(safeUser(user));

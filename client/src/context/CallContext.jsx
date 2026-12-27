@@ -359,7 +359,13 @@ export function CallProvider({ children }) {
       }
     };
     Object.entries(handlers).forEach(([event, handle]) => socket.on(event, handle));
+    const checkIncoming = () => {
+      if (socket.connected && !current.current && !document.hidden) socket.emit('check-incoming');
+    };
+    checkIncoming();
+    document.addEventListener('visibilitychange', checkIncoming);
     return () => {
+      document.removeEventListener('visibilitychange', checkIncoming);
       Object.entries(handlers).forEach(([event, handle]) => socket.off(event, handle));
       setIncoming(null);
       if (current.current?.socket === socket) finish('Call ended.', false);

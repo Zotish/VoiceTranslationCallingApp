@@ -32,6 +32,11 @@ export const getContacts = () => api.get('/contacts');
 export const addContact = data => api.post('/contacts', data);
 export const deleteContact = id => api.delete('/contacts/' + id);
 export const getCallHistory = () => api.get('/calls/history');
+export const getNotificationConfig = () => api.get('/calls/notifications');
+export const registerDevice = data => api.put('/calls/notifications', data, { timeout: 12000 });
+export const unregisterDevice = (installation, token) => api.delete('/calls/notifications', {
+  data: { installation }, headers: { Authorization: 'Bearer ' + token }
+});
 
 export async function getCallConfig() {
   const { data } = await api.get('/calls/config', { timeout: 5000 });

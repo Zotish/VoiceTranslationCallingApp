@@ -16,6 +16,7 @@ public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final int MIC = 10;
     private WebView browser;
+    private CallAlerts alerts;
     private PermissionRequest pending;
     private TextToSpeech speech;
     private boolean ready;
@@ -166,11 +167,14 @@ public final class MainActivity extends Activity {
             deviceSpeech = new DeviceSpeech(this, browser);
             browser.addJavascriptInterface(deviceSpeech, "DeviceSpeech");
         }
+        alerts = new CallAlerts(this, browser);
+        browser.addJavascriptInterface(alerts, "CallAlerts");
         browser.loadUrl("https://" + HOST + "/");
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == CallAlerts.PERMISSION) alerts.register();
         if (code != MIC || pending == null) return;
         PermissionRequest request = pending;
         pending = null;
@@ -186,11 +190,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        CallApp.foreground = true;
+        getSystemService(android.app.NotificationManager.class).cancel(1);
         updates.resume();
     }
 
     @Override protected void onPause() {
         updates.pause();
+        CallApp.foreground = false;
         super.onPause();
     }
 

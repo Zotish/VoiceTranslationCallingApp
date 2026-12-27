@@ -6,6 +6,7 @@ import { errorMessage } from '../services/api';
 
 export default function Settings() {
   const { user, updateUserProfile, saveTelegram, saveWhatsapp, logout } = useAuth();
+  const { alertsAvailable, alertStatus, toggleAlerts } = useAuth();
   const [panel, setPanel] = useState('');
   const [pending, setPending] = useState('');
   const [notice, setNotice] = useState(null);
@@ -54,7 +55,13 @@ export default function Settings() {
             <button onClick={() => openPanel('Messaging profiles')}>
               <Icon name="link" /> Messaging profiles <Icon name="next" />
             </button>
+            {alertsAvailable && <button onClick={toggleAlerts} disabled={alertStatus === 'pending'}
+              role="switch" aria-checked={alertStatus === 'on'}>
+              Background call alerts <small>{alertStatus === 'pending' ? 'Checking...' : alertStatus === 'on' ? 'On' : 'Off'}</small>
+            </button>}
           </div>
+          {alertsAvailable && <small>Get alerts from mutual contacts via Firebase. No caller name or speech is sent with alerts.</small>}
+          {alertsAvailable && alertStatus === 'error' && <p role="alert" className="notice error">Check Android notification permissions and Google Play services, then retry.</p>}
           <small>Hear translations in your preferred language. Captions are optional.</small>
           <button className="warn push" onClick={logout}>Sign out</button>
         </>

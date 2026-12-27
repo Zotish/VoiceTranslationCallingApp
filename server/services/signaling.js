@@ -24,11 +24,37 @@ const publicProfile = user => ({
   language: isSupportedLanguage(user.language) ? user.language : 'en'
 });
 
-function configureSignaling(io, { transcribe, translate, captions }) {
+function configureSignaling(io, { transcribe, translate, captions, push }) {
   const byId = new Map();
   const byUser = new Map();
   const logWrites = new Set();
+  const callAttempts = new Map();
+  const cloudSessions = new Set();
+  const maxCloud = Math.max(1, Number(process.env.MAX_CLOUD_STREAMS) || 8);
+  let quotaUntil = 0;
   let closing = false;
+
+  function allowRing(key, limit) {
+    const now = Date.now();
+    let entry = callAttempts.get(key);
+    if (!entry || now >= entry.expires) {
+      entry = { count: 0, expires: now + 60000 };
+      callAttempts.set(key, entry);
+    }
+    return ++entry.count <= limit;
+  }
+  const sweep = setInterval(() => {
+    for (const [key, entry] of callAttempts) if (entry.expires <= Date.now()) callAttempts.delete(key);
+  }, 60000);
+  sweep.unref();
+
+  function notify(call, event) {
+    if (!call.devices?.length) return;
+    const deadline = event === 'ring' ? call.ringUntil : Date.now() + RING_TIMEOUT_MS;
+    push.notify(call.devices, call.id, event, deadline)
+      .catch(error => console.warn('Call notification failed', error.name));
+    if (event === 'cancel') call.devices = [];
+  }
 
   const isOnline = id => Boolean(io.sockets.adapter.rooms.get(roomForUser(id))?.size);
   const publishPresence = id => io.to(presenceRoom(id)).emit('presence-change', { id, online: isOnline(id) });
@@ -40,6 +66,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
   function stopCaption(participant) {
     const caption = participant.caption;
     participant.caption = null;
+    cloudSessions.delete(caption);
     caption?.stream?.close();
     caption?.decoder?.delete();
   }
@@ -47,6 +74,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
   function finish(call, reason) {
     if (!byId.delete(call.id)) return;
     clearTimeout(call.timeout);
+    notify(call, 'cancel');
     for (const p of [call.caller, call.callee]) {
       byUser.delete(p.profile.userId);
       clearTimeout(p.disconnectTimer);
@@ -76,11 +104,12 @@ function configureSignaling(io, { transcribe, translate, captions }) {
 
   io.use(async (socket, next) => {
     try {
-      const { id } = verifyToken(socket.handshake.auth?.token);
+      const { id, exp } = verifyToken(socket.handshake.auth?.token);
       if ((socket.recovered && socket.data.userId !== id) || !await User.exists({ _id: id })) {
         return next(new Error('Sign in again'));
       }
       socket.data.userId = id;
+      socket.data.expiresAt = exp * 1000;
       return next();
     } catch {
       return next(new Error('Sign in again'));
@@ -89,6 +118,18 @@ function configureSignaling(io, { transcribe, translate, captions }) {
 
   io.on('connection', socket => {
     const userId = socket.data.userId;
+    const expiry = setTimeout(() => socket.disconnect(true), socket.data.expiresAt - Date.now());
+    expiry.unref();
+    let tokens = 150;
+    let refill = performance.now();
+    socket.use(([event], next) => {
+      const now = performance.now();
+      tokens = Math.min(150, tokens + (now - refill) * 0.05);
+      refill = now;
+      tokens -= event === 'presence-refresh' || event === 'check-incoming' ? 15 : 1;
+      if (tokens < 0) return socket.disconnect(true);
+      next();
+    });
     let lastRingAt = 0;
     let pendingRing;
     let presenceRequest = 0;
@@ -139,9 +180,14 @@ function configureSignaling(io, { transcribe, translate, captions }) {
     const returning = byUser.get(userId);
     const participant = participantOf(returning);
     if (participant) clearTimeout(participant.disconnectTimer);
-    if (returning?.phase === 'ringing' && returning.callee.profile.userId === userId) {
-      socket.emit('incoming-call', { id: returning.id, peer: returning.caller.profile, offer: returning.offer });
+    function replayIncoming() {
+      const ringing = byUser.get(userId);
+      if (ringing?.phase === 'ringing' && ringing.callee.profile.userId === userId) {
+        socket.emit('incoming-call', { id: ringing.id, peer: ringing.caller.profile, offer: ringing.offer });
+      }
     }
+    replayIncoming();
+    socket.on('check-incoming', replayIncoming);
 
     respond('call-start', async ({ id, to, offer }) => {
       if (closing) return failure('The call service is restarting.');
@@ -150,25 +196,31 @@ function configureSignaling(io, { transcribe, translate, captions }) {
       }
       if (pendingRing || Date.now() - lastRingAt < 1500) return failure('Wait a moment before calling again.');
       lastRingAt = Date.now();
-      if (!isOnline(to)) return failure('This contact is offline.');
+      if (!allowRing(userId, 12) || !allowRing(userId + ':' + to, 4)) {
+        return failure('Too many calls. Wait a minute before trying again.');
+      }
+      if (!isOnline(to) && !push) return failure('This contact is offline.');
       const ring = { id, cancelled: false };
       pendingRing = ring;
-      let contact, caller, callee;
+      let contact, caller, callee, devices;
       try {
-        [contact, caller, callee] = await Promise.all([
+        [contact, caller, callee, devices] = await Promise.all([
           Contact.exists({ userId, contactUserId: to }),
           User.findById(userId).select('name language').lean(),
-          User.findById(to).select('name language').lean()
+          User.findById(to).select('name language').lean(),
+          push ? push.devicesFor(userId, to) : []
         ]);
       } finally {
         pendingRing = null;
       }
       if (ring.cancelled) return failure('The call was cancelled.');
       if (!contact || !caller || !callee) return failure('This call requires a saved contact.');
-      if (!socket.connected || closing || !isOnline(to)) return failure('This contact is unavailable.');
+      if (!socket.connected || closing || (!isOnline(to) && !devices.length)) return failure('This contact is unavailable.');
       if (byId.has(id) || byUser.has(userId) || byUser.has(to)) return failure('Someone is already on a call.');
       const call = {
         id,
+        devices,
+        ringUntil: Date.now() + RING_TIMEOUT_MS,
         phase: 'ringing',
         caller: { socketId: socket.id, profile: publicProfile(caller) },
         callee: { profile: publicProfile(callee) },
@@ -182,6 +234,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
       byUser.set(to, call);
       call.timeout = setTimeout(() => finish(call, 'unanswered'), RING_TIMEOUT_MS);
       emitTo(call.callee, 'incoming-call', { id, peer: call.caller.profile, offer });
+      notify(call, 'ring');
       return { ok: true, peer: call.callee.profile };
     });
 
@@ -191,6 +244,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
           !validDescription(answer, 'answer')) return failure('This call is no longer available.');
 
       call.phase = 'accepted';
+      notify(call, 'cancel');
       call.offer = null;
       call.callee.socketId = socket.id;
       clearTimeout(call.timeout);
@@ -295,10 +349,13 @@ function configureSignaling(io, { transcribe, translate, captions }) {
       }
       const { call, me, peer } = state;
       if (!canTranscribe(me.profile.language)) return failure('Voice translation is unavailable in your language.');
+      if (Date.now() < quotaUntil) return failure('Cloud translation is cooling down. Try on-device translation.');
+      if (cloudSessions.size >= maxCloud) return failure('Cloud translation is busy. Try again shortly.');
       if (me.caption || Date.now() - lastCaptionStart < 1500) return failure('Wait a moment and try again.');
       lastCaptionStart = Date.now();
       const caption = { bytesPerMs: sampleRate * 2 / 1000, credit: sampleRate * 4, updatedAt: performance.now(), pending: 0 };
       me.caption = caption;
+      cloudSessions.add(caption);
       const source = me.profile.language;
       const target = peer.profile.language;
       // Only reuse exact phrases within this speaker's active session.
@@ -336,6 +393,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
               ({ text, translated } = prepared || await prepareTranslation(original, signal));
             } catch (error) {
               if (error.code === 'QUOTA' && me.caption === caption) {
+                quotaUntil = Date.now() + 60000;
                 stopCaption(me);
                 socket.emit('caption-error', { id, message: 'Free translation limit reached. Try later.' });
                 return;
@@ -351,6 +409,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
           },
           onError(error) {
             if (me.caption !== caption) return;
+            if (error?.code === 'QUOTA') quotaUntil = Date.now() + 60000;
             stopCaption(me);
             const reasons = {
               QUOTA: 'Translation rate or quota limit reached. Try later.',
@@ -417,12 +476,13 @@ function configureSignaling(io, { transcribe, translate, captions }) {
     });
 
     socket.on('disconnect', reason => {
+      clearTimeout(expiry);
       publishPresence(userId);
       const call = byUser.get(userId);
       const me = participantOf(call);
       if (!me) return;
       stopCaption(me);
-      if (reason === 'client namespace disconnect' || closing) {
+      if (reason === 'client namespace disconnect' || reason === 'server namespace disconnect' || closing) {
         finish(call, 'ended');
       } else {
         me.disconnectTimer = setTimeout(() => finish(call, 'disconnected'), SIGNAL_TIMEOUT_MS);
@@ -432,6 +492,7 @@ function configureSignaling(io, { transcribe, translate, captions }) {
 
   return async () => {
     closing = true;
+    clearInterval(sweep);
     for (const call of byId.values()) finish(call, 'disconnected');
     await Promise.all(logWrites);
   };

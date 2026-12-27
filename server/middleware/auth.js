@@ -4,7 +4,8 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_change_in_production';
 
 function verifyToken(token) {
   const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
-  if (typeof decoded.id !== 'string' || !/^[\da-f]{24}$/i.test(decoded.id)) throw new Error('Invalid account');
+  if (!Number.isSafeInteger(decoded.exp) || typeof decoded.id !== 'string' ||
+      !/^[\da-f]{24}$/i.test(decoded.id)) throw new Error('Invalid account');
   return decoded;
 }
 

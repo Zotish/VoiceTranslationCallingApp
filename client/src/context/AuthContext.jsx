@@ -12,6 +12,47 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [sessionError, setSessionError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [alerts, setAlerts] = useState(null);
+  const [alertStatus, setAlertStatus] = useState('off');
+  const uid = session?.user.id;
+
+  function disableAlerts() {
+    const installation = window.CallAlerts?.disable();
+    if (installation && session) api.unregisterDevice(installation, session.token).catch(() => {});
+    setAlertStatus('off');
+  }
+
+  useEffect(() => {
+    const native = window.CallAlerts;
+    if (!native || !uid) return;
+    let active = true;
+    if (native.account() && native.account() !== uid) native.disable();
+    window.onCallRegistration = async (account, installation, token) => {
+      if (account !== uid) return;
+      try {
+        if (!token) throw new Error();
+        await api.registerDevice({ installation, token });
+        if (active && native.account() === uid) setAlertStatus('on');
+      } catch {
+        if (active) {
+          native.disable();
+          setAlertStatus('error');
+        }
+      }
+    };
+    api.getNotificationConfig().then(({ data }) => {
+      if (!active) return;
+      setAlerts(data.config);
+      if (!data.config) native.disable();
+      else if (native.account() === uid) {
+        setAlertStatus('pending');
+        native.enable(JSON.stringify(data.config), uid);
+      }
+    }).catch(() => {
+      if (active && native.account() === uid) setAlertStatus('on');
+    });
+    return () => { active = false; delete window.onCallRegistration; };
+  }, [uid]);
 
   useEffect(() => {
     const token = window.localStorage.getItem('token');
@@ -25,6 +66,7 @@ export function AuthProvider({ children }) {
       } catch (error) {
         if (!current) return;
         if (error.response?.status === 401 || error.response?.status === 404) {
+          window.CallAlerts?.disable();
           window.localStorage.removeItem('token');
         } else {
           setSessionError(true);
@@ -44,6 +86,8 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
+    disableAlerts();
+    setAlerts(null);
     window.localStorage.removeItem('token');
     setSession(null);
     setSessionError(false);
@@ -67,6 +111,13 @@ export function AuthProvider({ children }) {
       loading,
       sessionError,
       retrySession,
+      alertsAvailable: Boolean(alerts || alertStatus === 'on'),
+      alertStatus,
+      toggleAlerts: () => {
+        if (alertStatus === 'on') return disableAlerts();
+        setAlertStatus('pending');
+        window.CallAlerts.enable(JSON.stringify(alerts), uid);
+      },
       logout,
       loginUser: async (email, password) => storeSession((await api.login({ email, password })).data),
       registerUser: async (name, email, password, language) =>

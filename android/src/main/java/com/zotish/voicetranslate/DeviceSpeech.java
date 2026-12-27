@@ -309,6 +309,7 @@ final class DeviceSpeech {
         final class Listener implements RecognitionListener {
             boolean ended;
             boolean receivedSegment;
+            String nextPartial;
             String text(Bundle results) {
                 ArrayList<String> list = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 return list == null || list.isEmpty() || list.get(0) == null ? "" : list.get(0).trim();
@@ -317,10 +318,21 @@ final class DeviceSpeech {
             @Override public void onPartialResults(Bundle data) {
                 if (!current() || ended) return;
                 String value = text(data);
-                if (value.isEmpty() || value.equals(hypothesis) || value.length() > 1000 ||
+                // Coalesce changes while ML Kit is busy, never queue every interim word.
+                nextPartial = value.isEmpty() || value.equals(hypothesis) || value.length() > 1000 ? null : value;
+                predictLatest();
+            }
+
+            void predictLatest() {
+                if (nextPartial == null || ended || !current() ||
                     (prediction != null && !prediction.isComplete())) return;
+                String value = nextPartial;
+                nextPartial = null;
                 hypothesis = value;
                 prediction = translator.translate(value);
+                prediction.addOnCompleteListener(task -> {
+                    if (task == prediction) predictLatest();
+                });
             }
 
             @Override public void onSegmentResults(Bundle data) {
@@ -334,7 +346,9 @@ final class DeviceSpeech {
                     fail("Speech is arriving faster than this phone can translate.");
                     return;
                 }
-                Task<String> result = value.equals(hypothesis) ? prediction : translator.translate(value);
+                nextPartial = null;
+                Task<String> result = value.equals(hypothesis) && prediction != null &&
+                    (!prediction.isComplete() || prediction.isSuccessful()) ? prediction : translator.translate(value);
                 prediction = null;
                 hypothesis = null;
                 deliveries.add(() -> result.addOnCompleteListener(task -> {

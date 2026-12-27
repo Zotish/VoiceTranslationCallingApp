@@ -39,6 +39,15 @@ test('a fast translation timeout uses the alternative model', async t => {
   assert.match(urls[1], /m2m100/);
 });
 
+test('discard a truncated translation rather than playing half a sentence', async t => {
+  let n = 0;
+  t.mock.method(global, 'fetch', async () => Response.json({ success: true, result: ++n === 1
+    ? { choices: [{ finish_reason: 'length', message: { content: 'I will' } }] }
+    : { translated_text: 'I will not go.' } }));
+  assert.equal(await translate('আমি যাব না।', 'bn', 'en'), 'I will not go.');
+  assert.equal(n, 2);
+});
+
 test('quota exhaustion stops transcription without paid fallback', async t => {
   const request = t.mock.method(global, 'fetch', async () => new Response(null, { status: 429 }));
   let failure;

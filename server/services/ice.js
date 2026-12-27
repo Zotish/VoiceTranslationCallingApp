@@ -15,7 +15,7 @@ function turnConfig() {
 
 function getIceConfig(userId) {
   const { urls, secret, relayOnly } = turnConfig();
-  const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+  const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
   if (urls.length) {
     // Match coturn's shared-secret authentication format.
     const expiresAt = Math.floor(Date.now() / 1000) + 3 * 60 * 60;

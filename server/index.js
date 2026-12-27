@@ -13,6 +13,7 @@ const { configureSignaling } = require('./services/signaling');
 const { translateText } = require('./services/translation');
 const { openSpeechStream } = require('./services/captions');
 const { turnConfig } = require('./services/ice');
+const { createPush } = require('./services/push');
 const cloudflare = require('./services/cloudflare');
 const { startLiveSpeech } = require('./services/liveSpeech');
 const freeMvp = process.env.FREE_MVP === 'true';
@@ -61,7 +62,7 @@ async function connectDB() {
   return mongo;
 }
 
-function createServer({ transcribe, translate, captionsEnabled } = {}) {
+function createServer({ transcribe, translate, captionsEnabled, push = createPush() } = {}) {
   const app = express();
   const server = http.createServer(app);
   const origins = new Set(allowedOrigins());
@@ -82,6 +83,7 @@ function createServer({ transcribe, translate, captionsEnabled } = {}) {
   const proxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
   if (Number.isInteger(proxyHops) && proxyHops > 0) app.set('trust proxy', proxyHops);
   app.locals.captionsEnabled = captions;
+  app.locals.push = push;
   app.use(cors(socketCors));
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -104,6 +106,10 @@ function createServer({ transcribe, translate, captionsEnabled } = {}) {
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: 'Too many attempts. Try again in a few minutes.' }
+  }));
+  app.use(['/api/auth/search', '/api/calls/config', '/api/calls/notifications', '/api/contacts'], rateLimit({
+    windowMs: 60000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false,
+    message: { error: 'Too many requests. Please wait a minute.' }
   }));
   app.use('/api/auth', authRoutes);
   app.use('/api/contacts', contactRoutes);
@@ -134,7 +140,7 @@ function createServer({ transcribe, translate, captionsEnabled } = {}) {
   const shutdownCalls = configureSignaling(io, {
     transcribe: transcribe ?? (freeMvp ? startLiveSpeech : openSpeechStream),
     translate: translate ?? (freeMvp ? cloudflare.translate : translateText),
-    captions
+    captions, push
   });
   return { server, io, shutdownCalls };
 }
@@ -164,7 +170,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch(err => {
-    console.error('Server startup failed:', err.name === 'MongooseServerSelectionError' ? 'Database unavailable' : err.message);
+    console.error('Server startup failed:', err.name === 'MongooseServerSelectionError' ? 'Database unavailable' : err.name);
     process.exit(1);
   });
 }

@@ -2,6 +2,7 @@ const express = require('express');
 const Contact = require('../models/Contact');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/auth');
+const { Device } = require('../services/push');
 
 const router = express.Router();
 
@@ -21,9 +22,17 @@ router.get('/', authMiddleware, async (req, res) => {
       addedAt: c.createdAt
     }));
 
+    if (req.app.locals.push && contactList.length) {
+      const mutual = await Contact.distinct('userId', {
+        contactUserId: req.user.id, userId: { $in: contactList.map(item => item.userId) }
+      });
+      const reachable = await Device.distinct('userId', { userId: { $in: mutual }, expiresAt: { $gt: new Date() } });
+      const ids = new Set(reachable.map(String));
+      for (const item of contactList) item.canRing = ids.has(String(item.userId));
+    }
     res.json(contactList);
   } catch (err) {
-    console.error('Get contacts error:', err);
+    console.error('Get contacts error:', err.name);
     res.status(500).json({ error: 'Server error' });
   }
 });

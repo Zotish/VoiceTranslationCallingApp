@@ -34,9 +34,20 @@ function SignedInRoutes() {
   );
 }
 
+function LoadingSession() {
+  const [slow, setSlow] = React.useState(false);
+  React.useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <main className="session-screen"><Brand /><p role="status">
+    {slow ? 'Still connecting. The server may need a minute to wake up.' : 'Loading your session...'}
+  </p></main>;
+}
+
 function AppRoutes() {
   const { user, loading, sessionError, retrySession, logout } = useAuth();
-  if (loading) return <main className="session-screen"><Brand /><p role="status">Loading your session...</p></main>;
+  if (loading) return <LoadingSession />;
   if (sessionError) {
     return (
       <main className="session-screen">

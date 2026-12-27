@@ -118,7 +118,7 @@ export default function Contacts() {
                       </span>
                       {!online && <Icon name={remove === contact.id ? 'chevron' : 'next'} />}
                     </button>
-                    {online && <button className="round" aria-label={'Call ' + contact.name}
+                    {(online || (isConnected && contact.canRing)) && <button className="round" aria-label={'Call ' + contact.name}
                       onClick={() => { if (startCall(contact)) navigate('/call'); }}><Icon name="phone" /></button>}
                   </div>
                   {remove === contact.id && <div className="sheet">

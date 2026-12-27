@@ -21,6 +21,11 @@ export function SocketProvider({ children }) {
       auth: { token }, autoConnect: false, timeout: 8000,
       transports: ['websocket', 'polling'], tryAllTransports: true
     });
+    const reconnect = () => {
+      if (!document.hidden && !connection.connected) connection.connect();
+    };
+    window.addEventListener('online', reconnect);
+    document.addEventListener('visibilitychange', reconnect);
     connection.on('connect', () => setConnected(true));
     connection.on('disconnect', () => {
       setConnected(false);
@@ -38,6 +43,8 @@ export function SocketProvider({ children }) {
     setSocket(connection);
     connection.connect();
     return () => {
+      window.removeEventListener('online', reconnect);
+      document.removeEventListener('visibilitychange', reconnect);
       connection.removeAllListeners();
       connection.disconnect();
       setSocket(null);

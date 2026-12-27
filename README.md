@@ -36,6 +36,48 @@ Run `npm test` in each package. The server integration test runs with temporary 
 
 ## Deploy
 
+### Render combined service and Android 1.5
+
+Use [render.yaml](render.yaml) from the repo root. Use one instance with Node 24.
+Socket sessions, live calls, rate limits and cloud cooldowns are in memory.
+Restarting interrupts calls. A sleeping service needs time to wake on the first request.
+Keep JWT_SECRET stable between deploys. Never commit production environment files.
+
+- Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for cloud voice translation.
+  MAX_CLOUD_STREAMS defaults to eight concurrent speakers. A quota response blocks new
+  cloud streams for 60 seconds. This is a backoff, not a daily spending cap.
+  The user can choose on-device translation if supported. Never silently unmute the original.
+- TURN_URLS and TURN_SHARED_SECRET also work in FREE_MVP mode. Without a relay,
+  direct calls can fail on restricted networks. Test UDP and TLS over TCP 443.
+- Optional incoming alerts use Firebase Cloud Messaging HTTP v1. Register Android package
+  com.zotish.voicetranslate in Firebase. Put the public app settings in FCM_ANDROID_CONFIG
+  as JSON with string fields appId, projectId, apiKey and senderId (project number).
+  Set FCM_SERVICE_ACCOUNT to the matching service account JSON with send permission,
+  only in the Render secret environment. Never use it in an Android build or browser.
+  Restart the service, reopen the app, save each other as contacts, enable Settings >
+  Background call alerts and grant notification permission. Push requires Google Play services.
+  Devices register on opt-in and refresh on signed-in launch. Registrations expire with
+  the session. Reopen after a token rotation. Up to five devices receive alerts per user.
+  A tap opens the normal incoming-call UI if the invite is still active (35 seconds).
+  Delivery is not guaranteed after Android force-stop, power restrictions or loss of data.
+
+### Verification without USB
+
+1. Install the signed APK on two phones and set one profile to Bangla, the other to English.
+   Test against the matching backend. A local APK alone cannot enable server-side features.
+2. With alerts configured, lock one device. Call from the other. Check that the notification
+   has no caller details, tap to answer, then repeat with a cancellation, expiry and logout.
+3. Check cloud and on-device modes separately in each direction. Use questions, numbers,
+   names and negation. Repeat with speech packs missing and installed. Confirm that the
+   other party never hears original audio after turning translation on, including on failure.
+4. Switch Wi-Fi to mobile data mid-call. Verify two-way speech after recovery. In staging
+   repeat with TURN_RELAY_ONLY=true. Record device, OS, languages, dropped phrases and
+   playback-start p50/p95 across at least 20 turns per direction, excluding setup time.
+
+Run `npm run load:local --prefix server -- 50` for a separate, synthetic 50-pair
+signaling check. It uses loopback and disposable MongoDB. It does not test audio,
+translation latency, push delivery, NAT traversal or production capacity.
+
 ### Railway backend
 
 Use `server` as the service root, Node.js 24, `npm start` as the start command, and `/api/health` as the health check. The health check returns 503 when MongoDB is unavailable. Set these backend variables.

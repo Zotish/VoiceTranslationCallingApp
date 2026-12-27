@@ -70,6 +70,13 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
 
   const connected = () => pc?.connectionState === 'connected';
 
+  function networkRestored() {
+    if (closed || !established || connected() || !socket.connected) return;
+    window.clearTimeout(restartTimer);
+    restartTimer = null;
+    scheduleRecovery(0);
+  }
+
   function emitIce(candidate) {
     if (socket.connected) socket.emit('call-ice', { id, generation, candidate });
   }
@@ -140,6 +147,8 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     pc.ondatachannel = event => attach(event.channel);
     pc.ontrack = event => onTrack(event.streams[0] || new MediaStream([event.track]));
     pc.onconnectionstatechange = linkStateChanged;
+    window.addEventListener('online', networkRestored);
+    navigator.connection?.addEventListener?.('change', networkRestored);
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate || closed) return;
       const ufrag = candidate.usernameFragment;
@@ -281,12 +290,14 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
       await requestSignal(socket, 'call-status', { id });
       if (closed) return;
       if (connected()) linkStateChanged();
-      else if (established) scheduleRecovery(0);
+      else networkRestored();
     },
     close() {
       if (closed) return;
       closed = true;
       audioRoute?.close();
+      window.removeEventListener('online', networkRestored);
+      navigator.connection?.removeEventListener?.('change', networkRestored);
       window.clearTimeout(signalTimer);
       window.clearTimeout(restartTimer);
       if (pc) {

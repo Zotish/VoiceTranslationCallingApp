@@ -7,6 +7,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const { io: connect } = require('socket.io-client');
 const { createServer } = require('../index');
 const { getIceConfig } = require('../services/ice');
+const { createPush } = require('../services/push');
 
 function nextEvent(socket, name, filter = () => true) {
   return new Promise((resolve, reject) => {
@@ -59,15 +60,26 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   });
   await mongoose.connect(database.getUri());
   const speechFrames = [];
+  const providers = new Map();
+  const alerts = [];
+  const push = createPush({
+    FCM_ANDROID_CONFIG: JSON.stringify({ appId: 'test', projectId: 'fixture', apiKey: 'test', senderId: '123' }),
+    FCM_SERVICE_ACCOUNT: JSON.stringify({ project_id: 'fixture', client_email: 'test@example.test', private_key: 'fixture' })
+  });
+  push.notify = async (devices, id, event) => alerts.push([devices.length, id, event]);
   app = createServer({
+    push,
     captionsEnabled: true,
-    transcribe: async ({ language, onText }) => ({
-      write(frame) {
-        speechFrames.push({ language, bytes: frame.length });
-        onText(language === 'bn' ? 'Bangla phrase' : 'English phrase');
-      },
-      close() {}
-    }),
+    transcribe: async ({ language, onText, onError }) => {
+      providers.set(language, onError);
+      return {
+        write(frame) {
+          speechFrames.push({ language, bytes: frame.length });
+          onText(language === 'bn' ? 'Bangla phrase' : 'English phrase');
+        },
+        close() {}
+      };
+    },
     translate: async (text, from, to) => to + ' caption for ' + text
   });
   app.server.listen(0, '127.0.0.1');
@@ -79,13 +91,13 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   assert.ok(release.versionCode > 5);
   assert.equal(createHash('sha256').update(Buffer.from(await apk.arrayBuffer())).digest('hex'), release.sha256);
 
-  async function api(path, { token, data } = {}) {
+  async function api(path, { token, data, method } = {}) {
     const response = await fetch(base + '/api' + path, {
-      method: data ? 'POST' : 'GET',
+      method: method || (data ? 'POST' : 'GET'),
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       body: data && JSON.stringify(data)
     });
-    return { status: response.status, body: await response.json() };
+    return { status: response.status, body: response.status === 204 ? null : await response.json() };
   }
   const register = async (name, language) => {
     const response = await api('/auth/register', {
@@ -96,8 +108,22 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   };
   const caller = await register('Caller', 'bn');
   const callee = await register('Callee', 'en');
+  const profile = await api('/auth/profile', { token: caller.token, method: 'PUT', data: { name: 'Caller One' } });
+  assert.equal(profile.body.name, 'Caller One');
+  assert.equal((await api('/auth/me', { token: caller.token })).body.id, caller.user.id);
   assert.equal((await api('/calls/config')).status, 401);
   assert.equal((await api('/contacts', { token: caller.token, data: { email: callee.user.email } })).status, 201);
+  const path = '/calls/notifications';
+  const registration = { token: callee.token, method: 'PUT', data: { installation: randomUUID(), token: randomUUID() } };
+  assert.equal((await api(path)).status, 401);
+  assert.deepEqual((await api(path, { token: caller.token })).body, { config: push.config });
+  assert.equal((await api(path, { ...registration, data: {} })).status, 400);
+  assert.equal((await api(path, registration)).status, 204);
+  registration.data.token = randomUUID();
+  assert.equal((await api(path, registration)).status, 204);
+  assert.deepEqual(await push.devicesFor(caller.user.id, callee.user.id), []);
+  assert.equal((await api('/contacts', { token: callee.token, data: { email: caller.user.email } })).status, 201);
+  assert.equal((await api('/contacts', { token: caller.token })).body[0].canRing, true);
 
   const denied = connect(base, { transports: ['websocket'], reconnection: false });
   sockets.push(denied);
@@ -109,17 +135,17 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
     return socket;
   };
   const a = open(caller);
-  const b = open(callee);
-  await Promise.all([nextEvent(a, 'connect'), nextEvent(b, 'connect')]);
-  const busyTab = open(callee);
-  await nextEvent(busyTab, 'connect');
+  await nextEvent(a, 'connect');
   const id = randomUUID();
   const request = (socket, event, data) => socket.timeout(4500).emitWithAck(event, { id, ...data });
   const offer = { type: 'offer', sdp: 'offer fixture' };
   const answer = { type: 'answer', sdp: 'answer fixture' };
-  const invite = nextEvent(b, 'incoming-call');
-  const secondInvite = nextEvent(busyTab, 'incoming-call');
   assert.equal((await request(a, 'call-start', { to: callee.user.id, offer })).ok, true);
+  assert.deepEqual(alerts, [[1, id, 'ring']]);
+  const b = open(callee);
+  const invite = nextEvent(b, 'incoming-call');
+  const busyTab = open(callee);
+  const secondInvite = nextEvent(busyTab, 'incoming-call');
   assert.equal((await invite).peer.userId, caller.user.id);
   assert.equal((await secondInvite).id, id);
 
@@ -129,6 +155,9 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   const accepted = nextEvent(a, 'call-accepted');
   const cleared = nextEvent(busyTab, 'incoming-cleared');
   assert.equal((await request(b, 'call-accept', { answer })).ok, true);
+  assert.deepEqual(alerts[1], [1, id, 'cancel']);
+  assert.equal((await api(path, { ...registration, method: 'DELETE' })).status, 204);
+  assert.deepEqual(await push.devicesFor(caller.user.id, callee.user.id), []);
   assert.deepEqual((await accepted).answer, answer);
   assert.deepEqual((await gotCandidate).candidate, firstCandidate);
   assert.equal((await cleared).id, id);
@@ -150,6 +179,11 @@ test('two authenticated callers can ring, reconnect media, share captions, and r
   assert.equal((await receivedB).text, 'en caption for Bangla phrase');
   assert.equal(speechFrames.length, 2);
   assert.equal(speechFrames.find(frame => frame.language === 'bn').bytes, 1280);
+  const paused = nextEvent(a, 'caption-error');
+  providers.get('bn')({ code: 'QUOTA' });
+  assert.match((await paused).message, /quota/);
+  assert.match((await request(a, 'caption-start', { sampleRate: 16000 })).error, /cooling down/);
+  assert.ok((await request(a, 'call-status')).ok);
 
   const oldSocketId = b.id;
   const reconnected = nextEvent(b, 'connect');
