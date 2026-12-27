@@ -4,6 +4,7 @@ import { Avatar, Icon, Wave } from '../components/Icon';
 import { useCall } from '../context/CallContext';
 import { formatDuration, languageName } from '../services/languages';
 import { getAllowance } from '../services/api';
+import { banglaEnabled } from '../services/localSpeech';
 
 const phases = {
   preparing: 'Preparing microphone',
@@ -115,6 +116,8 @@ function VoiceControl({ call, start, stop }) {
   const offlineNote = call.offlineUnavailable ? 'Offline ' + languageName(call.source) + ' is unavailable. ' : '';
   const description = direct ? (sameLanguage ? 'Your voice call will continue.' :
     'Your contact will hear your own voice when your microphone is on.')
+    : device && call.source === 'bn' && banglaEnabled() ?
+      'Bangla speech beta. Your audio stays here. Check important details with your contact.'
     : device ? 'Speech stays on this phone. First use may download a language model.'
     : offlineNote + privacy;
 
@@ -207,7 +210,7 @@ export default function Call() {
           </div>
           <VoiceControl key={call.id} call={call} start={toggleTranslation} stop={useOriginalVoice} />
           {call.review && <section className="sheet" aria-label="Check translation" aria-live="polite">
-            <small>Check the name before sending</small>
+            <small>Check the translation before sending</small>
             <p lang="en">{call.review}</p>
             <div className="row">
               <button onClick={() => decideReview(false)}>Discard</button>

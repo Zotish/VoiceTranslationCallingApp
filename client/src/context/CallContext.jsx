@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useSocket } from './SocketContext';
 import { useAuth } from './AuthContext';
-import { canTranslateLocally, probeDeviceSpeech, startDeviceSpeech } from '../services/localSpeech';
+import { canTranslateLocally, probeDeviceSpeech, startDeviceSpeech, checkBanglaPhrase } from '../services/localSpeech';
 import { createPeerCall, requestSignal } from '../services/peerCall';
 import { createCaptionCapture } from '../services/captionCapture';
 import { prepareVoice, voiceOutput } from '../services/voiceOutput';
@@ -44,6 +44,7 @@ export function CallProvider({ children }) {
   }, []);
 
   const stopCaptions = useCallback((session, message = '', notify = true) => {
+    clearTimeout(session.reviewTimer);
     session.review = null;
     clearTimeout(session.warningTimer);
     clearTimeout(session.resumeTimer);
@@ -277,7 +278,7 @@ export function CallProvider({ children }) {
       if (current.current !== session) return;
       if (view.captionsEnabled) {
         updateView(id, { deviceAvailable: false, offlineUnavailable: true });
-        stopCaptions(session, 'On-device translation stopped.');
+        stopCaptions(session, message || 'On-device translation stopped.');
       } else stopCaptions(session, message);
     }
     updateView(id, { local: true, captionStatus: 'starting', captionMessage: '', progress: 'Checking offline speech…' });
@@ -291,11 +292,32 @@ export function CallProvider({ children }) {
         onStatus: progress => updateView(id, { progress }),
         onError: offlineFailed,
         onPhrase(original, translated, lastSpeech) {
-          if (!session.peerCall.sendTranslation(translated, source, target, lastSpeech)) {
-            stopCaptions(session, 'Translation could not reach your contact.');
+          if (current.current !== session || !session.sharing || !session.local) return;
+          clearTimeout(session.reviewTimer);
+          session.review = null;
+          updateView(id, { review: null, captionMessage: '' });
+          const decision = source === 'bn' ? checkBanglaPhrase(original, translated) : 'send';
+          if (decision === 'repeat') {
+            updateView(id, { captionMessage: 'Translation unclear. Please repeat.' });
             return;
           }
           receive(session, { source, target, text: original, yours: true, translated: false });
+          const send = approved => {
+            if (!approved || current.current !== session || !session.sharing || !session.local ||
+                !session.peerCall.stream?.getAudioTracks()[0]?.enabled) return;
+            if (!session.peerCall.sendTranslation(translated, source, target, decision === 'send' ? lastSpeech : null)) {
+              stopCaptions(session, 'Translation could not reach your contact.');
+            }
+          };
+          if (decision === 'send') return send(true);
+          const review = { reply: send };
+          session.review = review;
+          updateView(id, { review: translated, playbackMs: null });
+          session.reviewTimer = setTimeout(() => {
+            if (session.review !== review) return;
+            session.review = null;
+            updateView(id, { review: null });
+          }, 12000);
         }
       });
     } catch (error) {
@@ -331,6 +353,7 @@ export function CallProvider({ children }) {
     const session = current.current;
     const pending = session?.review;
     if (!pending || !session.socket.connected) return;
+    clearTimeout(session.reviewTimer);
     session.review = null;
     pending.reply(approved === true && !view.muted);
     updateView(session.peerCall.id, { review: null });

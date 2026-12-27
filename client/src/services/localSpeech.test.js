@@ -1,12 +1,66 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { bindTranslations, probeDeviceSpeech, startDeviceSpeech } from './localSpeech';
+import { bindTranslations, probeDeviceSpeech, startDeviceSpeech, checkBanglaPhrase, setBanglaEngine } from './localSpeech';
 import { createCaptionCapture } from './captionCapture';
 
 vi.mock('./captionCapture', () => ({ createCaptionCapture: vi.fn() }));
 
 afterEach(() => {
+  setBanglaEngine(false);
+  vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('Bangla works without an Android speech service and setup never opens a microphone', () => {
+  const native = { prepare: vi.fn(), start: vi.fn(), frame: vi.fn(), stop: vi.fn() };
+  vi.stubGlobal('BanglaSpeech', native);
+  const support = vi.fn();
+  probeDeviceSpeech('bn', 'en', support);
+  expect(support).toHaveBeenCalledExactlyOnceWith(false);
+  expect(native.prepare).not.toHaveBeenCalled();
+  const ready = vi.fn();
+  startDeviceSpeech({ source: 'bn', target: 'en', setupOnly: true, onReady: ready });
+  const id = native.prepare.mock.calls[0][0];
+  window.dispatchEvent(new CustomEvent('vt-local', { detail: { id, type: 'ready' } }));
+  expect(ready).toHaveBeenCalledOnce();
+  expect(native.stop).toHaveBeenCalledWith(id);
+  expect(createCaptionCapture).not.toHaveBeenCalled();
+  setBanglaEngine(true);
+  probeDeviceSpeech('bn', 'en', support);
+  expect(support).toHaveBeenLastCalledWith(true);
+  probeDeviceSpeech('en', 'bn', support);
+  expect(support).toHaveBeenLastCalledWith(false);
+});
+
+test('Bangla on-device results carry their original end time and stop on hangup', async () => {
+  const native = { start: vi.fn(), frame: vi.fn(), stop: vi.fn() };
+  vi.stubGlobal('BanglaSpeech', native);
+  vi.stubGlobal('DeviceSpeech', { start: vi.fn() });
+  setBanglaEngine(true);
+  createCaptionCapture.mockReturnValueOnce({ ready: Promise.resolve(16000), close: vi.fn() });
+  const onPhrase = vi.fn();
+  const capture = startDeviceSpeech({ source: 'bn', target: 'en', stream: {}, onPhrase, onReady: vi.fn() });
+  await Promise.resolve();
+  const id = native.start.mock.calls[0][0];
+  const signal = type => window.dispatchEvent(new CustomEvent('vt-local', {
+    detail: { type, id, value: 'Hello', original: 'হ্যালো', endMs: 42 }
+  }));
+  signal('ready');
+  createCaptionCapture.mock.calls[0][1](new Int16Array(640).fill(512).buffer);
+  expect(native.frame).toHaveBeenCalledWith(id, expect.any(String), expect.any(Number));
+  expect(window.DeviceSpeech.start).not.toHaveBeenCalled();
+  signal('phrase');
+  capture.close();
+  signal('phrase');
+  expect(onPhrase).toHaveBeenCalledExactlyOnceWith('হ্যালো', 'Hello', 42);
+});
+
+test('local Bangla asks for confirmation on names and amounts and blocks reversed instructions', () => {
+  expect(checkBanglaPhrase('করো না', 'Do it.')).toBe('repeat');
+  expect(checkBanglaPhrase('করো না', 'Do not do it.')).toBe('review');
+  expect(checkBanglaPhrase('দশ টাকা', 'Ten taka.')).toBe('review');
+  expect(checkBanglaPhrase('আমি যাব', 'I will go to London.')).toBe('review');
+  expect(checkBanglaPhrase('তুমি কেমন আছো', 'How are you?')).toBe('send');
 });
 
 test('a phone without offline Bangla is detected without starting audio capture', () => {

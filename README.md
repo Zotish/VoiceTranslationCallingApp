@@ -2,6 +2,56 @@
 
 VoiceTranslate supports one-to-one voice calls and optional spoken translations. WebRTC carries the original microphone audio. The Android on-device mode uses Google Translate through [ML Kit](https://developers.google.com/ml-kit/language/translation) for Bangla and English. See [Cloud Translation](https://cloud.google.com/translate) for Google's translation services.
 
+## On-device Bangla streaming (Android 1.8)
+
+The signed Android phone build supports arm64-v8a and armeabi-v7a. This APK does
+not target x86 or x86_64. Both participants should update. During setup select
+**Settings > Bangla speech > Download and enable** on Wi-Fi. This opt-in beta
+is off by default and can be disabled with **Turn off beta**. Setup checks
+the model without opening a microphone. A cancelled speech download resumes
+when supported by the host. Do not start setup in an active call.
+
+- Bangla to English no longer depends on the Android system speech service.
+  The phone downloads the [int8 conversion](https://huggingface.co/bbbipul/vosk-small-streaming-bn-int8)
+  of [Alpha Cephei Vosk Bengali](https://huggingface.co/alphacep/vosk-model-small-streaming-bn)
+  (about 29 MB) and an additional ML Kit translation model. Downloads contact
+  Hugging Face and Google. The app pins the speech model revision and checks
+  file lengths and SHA-256 before loading from private, non-backed-up storage.
+  Licenses and model attribution are in android/src/main/assets/licenses.
+- Set your language to Bangla and your contact's to English. On a direct
+  WebRTC call tap **Translate my voice > Start translation** and wait for the
+  confirmation. Only final translated text crosses the data channel. Recognition
+  and translation run locally, not on Render. The listener's system voice may
+  require a network unless a local voice is installed. Normal call signaling
+  and the peer connection still need connectivity.
+- Speech runs in 40 ms PCM frames at 16 kHz. The model has its own longer
+  decoding cadence. The endpoint uses 320 ms of silence for normal utterances
+  and flushes lookahead locally. A partial result can prepare translation but
+  cannot trigger playback. The 40 ms frame size is not end-to-end latency.
+  Names, numbers and sensitive instructions can trigger a private review.
+  No automatic cloud fallback. This is an opt-in feature with limited validation,
+  not a guarantee of regional accent or Banglish accuracy.
+- English to Bangla continues to use Android's built-in recognizer where available.
+  If WebRTC falls back to audio-only relay, direct translation requires a new
+  direct connection or separate consent for online translation.
+
+### Reproduce the Android speech check
+
+Use a disposable ARM Android emulator. Run `sh android/prepare-speech.sh` before
+direct Gradle builds. It downloads the pinned sherpa-onnx AAR and verifies its hash.
+For instrumentation only, populate `android/build/bangla-test/` with the four
+verified files listed in BanglaPack.java and consented mono 16 kHz signed
+little-endian PCM samples with the .pcm extension. These assets are test-only.
+The test reports recognized text on the local instrumentation console. Use only
+non-sensitive fixtures. It does not call the production server or test remote TTS.
+
+~~~sh
+gradle -p android assembleDebug assembleDebugAndroidTest
+adb install --no-streaming -r -t android/build/outputs/apk/debug/VoiceTranslate-debug.apk
+adb install --no-streaming -r -t android/build/outputs/apk/androidTest/debug/VoiceTranslate-debug-androidTest.apk
+adb shell am instrument -w com.zotish.voicetranslate.test/com.zotish.voicetranslate.BanglaCheck
+~~~
+
 ## Bangla calling and free usage (1.7)
 
 On 1.7.1, a potential new English recipient or place in a cloud translation
@@ -35,7 +85,7 @@ separately from recognition time. No latency or dialect coverage is guaranteed.
 
 ## Android on-device mode
 
-Use version 1.4.0 or later on both endpoints. The speaker needs Android 13 or later, a compatible on-device speech service, the offline speech pack for their language and microphone access. The listener needs a system TTS voice in the target language. Android prioritizes installed offline voices. Calls still need connectivity for signaling and WebRTC.
+For the legacy Android system recognizer (including English to Bangla), the speaker needs Android 13 or later, a compatible on-device speech service, the offline speech pack for their language and microphone access. The listener needs a system TTS voice in the target language. Android prioritizes installed offline voices. Calls still need connectivity for signaling and WebRTC.
 
 Choose different profile languages, connect a call and press **Translate my voice**. Each speaker controls their own microphone. Version 1.5.1 checks the phone's offline speech support first. If available, choose **Start translation** to use the phone (first use may download models). Otherwise **Allow and translate** opts into online speech processing for this call. Wait for **Translating** before speaking. To stop, tap the translation status and confirm **Switch to my voice**. A failed translation does not turn original audio back on.
 

@@ -5,6 +5,7 @@ sdk=$ANDROID_HOME
 tools="$sdk/build-tools/35.0.0"
 out=$(mktemp -d)
 mkdir -p releases
+sh android/prepare-speech.sh
 REACT_APP_BACKEND_URL="${VT_SERVER_URL:-https://voicetranslate-14hb.onrender.com}" npm run build --prefix client
 "${GRADLE:-gradle}" -p android assembleRelease --console plain
 unsigned=android/build/outputs/apk/release/VoiceTranslate-release-unsigned.apk

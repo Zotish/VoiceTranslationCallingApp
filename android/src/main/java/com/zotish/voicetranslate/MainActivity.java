@@ -23,6 +23,7 @@ public final class MainActivity extends Activity {
     private String preparedLanguage;
     private AppUpdates updates;
     private DeviceSpeech deviceSpeech;
+    private BanglaSpeech banglaSpeech;
 
     private void result(String id, boolean success) {
         if (id == null || !id.matches("[0-9]+")) return;
@@ -164,6 +165,8 @@ public final class MainActivity extends Activity {
             }
         });
         initializeSpeech();
+        banglaSpeech = new BanglaSpeech(this, browser);
+        browser.addJavascriptInterface(banglaSpeech, "BanglaSpeech");
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
                 android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
             deviceSpeech = new DeviceSpeech(this, browser);
@@ -211,6 +214,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         updates.close();
         if (deviceSpeech != null) deviceSpeech.destroy();
+        if (banglaSpeech != null) banglaSpeech.destroy();
         if (pending != null) pending.deny();
         speech.stop();
         speech.shutdown();

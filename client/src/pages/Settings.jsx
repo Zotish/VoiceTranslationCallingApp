@@ -1,8 +1,53 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Avatar, Icon } from '../components/Icon';
 import { LANGUAGES } from '../services/languages';
 import { errorMessage } from '../services/api';
+import { startDeviceSpeech, banglaEnabled, setBanglaEngine } from '../services/localSpeech';
+
+function BanglaSetup() {
+  const job = useRef(null);
+  const [enabled, setEnabled] = useState(banglaEnabled);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  useEffect(() => () => job.current?.close(), []);
+  function prepare() {
+    if (enabled) {
+      setBanglaEngine(false);
+      setEnabled(false);
+      setStatus('Using the standard speech options. Downloaded files stay on this phone.');
+      return;
+    }
+    if (busy) {
+      job.current?.close();
+      setBusy(false);
+      setStatus('Setup stopped. You can resume later.');
+      return;
+    }
+    setBusy(true);
+    setStatus('Checking language files...');
+    const finish = message => { setBusy(false); setStatus(message); };
+    try {
+      job.current = startDeviceSpeech({
+        source: 'bn', target: 'en', setupOnly: true, onStatus: setStatus, onError: finish,
+        onReady: () => {
+          setBanglaEngine(true);
+          setEnabled(true);
+          finish('Ready. Choose Translate my voice during a direct call.');
+        }
+      });
+    } catch { finish('Setup unavailable. Please retry.'); }
+  }
+  return <div className="sheet form-stack">
+    <h2>Bangla to English · Beta</h2>
+    <p>Recognize Bangla on this phone without Android speech packs. Names and regional speech may be misheard.</p>
+    <small>Use Wi-Fi for the 29 MB speech pack and Google translation model. Calls still need a connection.</small>
+    {status && <p role="status" className="notice">{status}</p>}
+    <button className="button primary" onClick={prepare}>{busy ? 'Cancel setup' : enabled ? 'Turn off beta' :
+      window.BanglaSpeech.installed() ? 'Check and enable' : 'Download and enable'}</button>
+    <small>Vosk by Alpha Cephei, int8 conversion by bbbipul. Recognition powered by sherpa-onnx.</small>
+  </div>;
+}
 
 export default function Settings() {
   const { user, updateUserProfile, saveTelegram, saveWhatsapp, logout } = useAuth();
@@ -52,6 +97,9 @@ export default function Settings() {
             <button onClick={() => openPanel('Language')}>
               <Icon name="globe" /> Language <small>{LANGUAGES[user.language]}</small><Icon name="next" />
             </button>
+            {window.BanglaSpeech && <button onClick={() => openPanel('Bangla speech')}>
+              <Icon name="voice" /> Bangla speech <small>Beta</small><Icon name="next" />
+            </button>}
             <button onClick={() => openPanel('Messaging profiles')}>
               <Icon name="link" /> Messaging profiles <Icon name="next" />
             </button>
@@ -65,7 +113,7 @@ export default function Settings() {
           <small>Hear translations in your preferred language. Captions are optional.</small>
           <button className="warn push" onClick={logout}>Sign out</button>
         </>
-      ) : messaging ? (
+      ) : panel === 'Bangla speech' ? <BanglaSetup /> : messaging ? (
         <div className="form-stack">
           <form className="form-stack" onSubmit={event => save(event, 'telegram', fields => saveTelegram(fields.username))}>
             <label>Telegram username<input name="username" defaultValue={user.linkedTelegram || ''} maxLength={64} placeholder="@username" /></label>

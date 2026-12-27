@@ -9,26 +9,33 @@ android {
         applicationId 'com.zotish.voicetranslate'
         minSdk 26
         targetSdk 35
-        versionCode 18
-        versionName '1.7.1'
+        versionCode 19
+        versionName '1.8.0'
+        testInstrumentationRunner 'com.zotish.voicetranslate.BanglaCheck'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
     }
+    sourceSets.androidTest.assets.srcDirs = ['build/bangla-test']
     sourceSets.main {
         manifest.srcFile 'AndroidManifest.xml'
         java.srcDirs = ['src/main/java']
         res.srcDirs = ['res']
-        assets.srcDirs = ['../client/build']
+        assets.srcDirs = ['../client/build', 'src/main/assets']
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     buildTypes.release {
-        minifyEnabled false
+        minifyEnabled true
+        shrinkResources true
+        proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'speech.pro'
     }
     packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.excludes += ['**/libsherpa-onnx-c-api.so', '**/libsherpa-onnx-cxx-api.so']
 }
 
 dependencies {
+    implementation files('build/speech/sherpa-onnx-1.12.31.aar')
     implementation 'com.google.mlkit:translate:17.0.3'
     implementation 'com.google.firebase:firebase-messaging:25.0.1'
 }

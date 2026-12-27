@@ -1,0 +1,15 @@
+VoiceTranslate Bangla streaming speech
+
+Alpha Cephei Vosk small streaming Bengali version 0.60
+https://huggingface.co/alphacep/vosk-model-small-streaming-bn
+Apache License 2.0 (included as sherpa-LICENSE.txt).
+
+Int8 conversion by bbbipul. Encoder and joiner weights dynamically
+quantized with ONNX Runtime. The model is fetched without further changes
+from revision 19d0fc5890941faab7b080a26b6821f3d456fbf1.
+https://huggingface.co/bbbipul/vosk-small-streaming-bn-int8
+
+Runtime: sherpa-onnx 1.12.31 by the k2-fsa project, Apache License 2.0
+https://github.com/k2-fsa/sherpa-onnx
+ONNX Runtime, Copyright (c) Microsoft Corporation, MIT License.
+See the accompanying license and third-party notices.

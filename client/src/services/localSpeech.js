@@ -1,10 +1,43 @@
 import { createCaptionCapture } from './captionCapture';
 
-export const canTranslateLocally = (source, target) => Boolean(window.DeviceSpeech) &&
-  ((source === 'en' && target === 'bn') || (source === 'bn' && target === 'en'));
+const banglaSetting = 'vt-bangla-stream-v1';
+
+export function setBanglaEngine(enabled) {
+  if (enabled) window.localStorage.setItem(banglaSetting, 'enabled');
+  else window.localStorage.removeItem(banglaSetting);
+}
+
+export function banglaEnabled() {
+  return Boolean(window.BanglaSpeech && window.localStorage.getItem(banglaSetting) === 'enabled');
+}
+
+function speechBridge(source, target) {
+  if (source === 'bn' && target === 'en') return banglaEnabled() ? window.BanglaSpeech : window.DeviceSpeech;
+  if (source === 'en' && target === 'bn') return window.DeviceSpeech;
+}
+
+// ML Kit output is never sent to the server for review. Keep risky
+// translations on the speaker's phone until they explicitly approve.
+export function checkBanglaPhrase(original, translated) {
+  if (!/[a-z]/i.test(translated)) return 'repeat';
+  const negative = /(?:^|[\s\p{P}])(?:না|নেই|নাই|করিনি|করোনা|কোরোনা|করবেননা|হয়নি)(?=$|[\s\p{P}])/u.test(original);
+  if (negative && !/\b(?:no|not|never|cannot|without|avoid)\b|n['’]t\b/i.test(translated)) return 'repeat';
+  if (negative || /[০-৯0-9]/.test(original) || /\d/.test(translated) ||
+      /\b(?:to|from|at|near|for|with|meet|call|in)\s+[A-Z][\w'-]+/.test(translated) ||
+      /\b(?:invoice|payment|cancel|transfer|amount|visa|account|deadline|address)\b/i.test(translated) ||
+      /(?:ইনভ|ইন্ভ|ক্যানসেল|টাকা|ক্লায়েন্ট|ঠিকানা|ভিসা|পেমেন্ট)/u.test(original)) return 'review';
+  return 'send';
+}
+
+export const canTranslateLocally = (source, target) => Boolean(speechBridge(source, target));
 
 export function probeDeviceSpeech(source, target, done) {
-  const bridge = window.DeviceSpeech;
+  const bridge = speechBridge(source, target);
+  if (bridge && bridge === window.BanglaSpeech) {
+    // This bridge owns its recognizer and does not require an Android language pack.
+    done(true);
+    return;
+  }
   if (!canTranslateLocally(source, target) || !bridge?.probe) {
     done(false);
     return;
@@ -29,14 +62,16 @@ export function probeDeviceSpeech(source, target, done) {
   return cancel;
 }
 
-export function startDeviceSpeech({ stream, source, target, onReady, onStatus, onPhrase, onError }) {
-  const bridge = window.DeviceSpeech;
+export function startDeviceSpeech({ stream, source, target, onReady, onStatus, onPhrase, onError, setupOnly = false }) {
+  const bridge = setupOnly ? window.BanglaSpeech : speechBridge(source, target);
+  const bangla = Boolean(bridge && bridge === window.BanglaSpeech);
+  if (!bridge || (setupOnly && !bangla)) throw new Error('Local speech unavailable.');
   const id = window.crypto.randomUUID();
   let closed = false;
   let ready = false;
   let capture;
   let lastSpeech = null;
-  const timeout = setTimeout(() => fail('Offline setup timed out. Try again.'), 185000);
+  const timeout = setTimeout(() => fail('Offline setup timed out. Try again.'), bangla ? 600000 : 185000);
 
   function close() {
     if (closed) return;
@@ -58,14 +93,15 @@ export function startDeviceSpeech({ stream, source, target, onReady, onStatus, o
     switch (detail.type) {
       case 'ready':
         clearTimeout(timeout);
+        if (setupOnly) close();
         ready = true;
         onReady();
         break;
       case 'status': onStatus(detail.value); break;
       case 'error': fail(detail.value); break;
       case 'phrase':
-        if (ready && detail.value && detail.original) {
-          onPhrase(detail.original, detail.value, lastSpeech);
+        if (ready && !setupOnly && detail.value && detail.original) {
+          onPhrase(detail.original, detail.value, detail.endMs > 0 ? detail.endMs : lastSpeech);
           lastSpeech = null;
         }
         break;
@@ -75,13 +111,19 @@ export function startDeviceSpeech({ stream, source, target, onReady, onStatus, o
 
   window.addEventListener('vt-local', handle);
   try {
+    if (setupOnly) {
+      bridge.prepare(id);
+      return { close };
+    }
     capture = createCaptionCapture(stream, frame => {
       if (closed || !ready) return;
       const samples = new Int16Array(frame);
       let energy = 0;
       for (const sample of samples) energy += sample * sample;
       if (energy > samples.length * 180 ** 2) lastSpeech = performance.now();
-      bridge.frame(id, btoa(String.fromCharCode(...new Uint8Array(frame))));
+      const encoded = btoa(String.fromCharCode(...new Uint8Array(frame)));
+      if (bangla) bridge.frame(id, encoded, performance.now());
+      else bridge.frame(id, encoded);
     }, { continuous: true });
     capture.ready.then(rate => {
       if (closed) return;
