@@ -144,20 +144,18 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       audio: wav(phrase, sampleRate), language, task: 'transcribe',
       ...(language === 'bn' ? { initial_prompt: 'বাংলাদেশের কথ্য বাংলা ভাষায় ফোনে কথোপকথন।' } : {})
     };
-    const primary = async attempt => {
-      const result = await infer('openai/whisper-large-v3-turbo', input, attempt, 3800);
+    const transcribe = async (attempt, body) => {
+      const result = await infer('openai/whisper-large-v3-turbo', body, attempt, 3900);
       if (!result.text?.trim()) throw new Error('No speech recognized');
       return result;
     };
-    const alternate = async attempt => {
-      if (language !== 'bn') return primary(attempt);
-      const result = await infer('openai/whisper', {
-        audio: [...Buffer.from(input.audio, 'base64')]
-      }, attempt, 2650);
-      if (!/\p{Script=Bengali}/u.test(result.text || '')) throw new Error('Unconfirmed Bengali');
-      return result;
-    };
-    return withBackup(requestSignal, 1100, primary, alternate).then(async result => {
+    // Keep the language pinned on both requests rather than guessing the
+    // language from a short greeting. The retry omits the conversational prompt.
+    const primary = attempt => transcribe(attempt, input);
+    const alternate = attempt => transcribe(attempt, {
+      audio: input.audio, language, task: 'transcribe'
+    });
+    return withBackup(requestSignal, language === 'bn' ? 900 : 1100, primary, alternate).then(async result => {
       const recognized = performance.now();
       const text = result.text?.trim();
       if (requestSignal.aborted) return {};

@@ -2,11 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openStream, translate } = require('../services/cloudflare');
 
-test('a slow Bengali recognizer uses one guarded backup and cancels the late result', async t => {
+test('a slow Bengali recognizer pins both attempts and cancels the late result', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const calls = [];
   t.mock.method(global, 'fetch', async (url, options) => {
-    calls.push({ url, signal: options.signal });
+    calls.push({ url, signal: options.signal, body: JSON.parse(options.body) });
     if (calls.length === 1) return new Promise(() => {});
     return Response.json({ success: true, result: { text: 'কেমন আছো?' } });
   });
@@ -17,7 +17,10 @@ test('a slow Bengali recognizer uses one guarded backup and cancels the late res
   t.mock.timers.tick(1100);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 2);
-  assert.match(calls[1].url, /openai\/whisper$/);
+  assert.equal(calls[1].body.language, 'bn');
+  assert.equal(calls[0].body.language, 'bn');
+  assert.equal(calls[1].body.audio, calls[0].body.audio);
+  assert.equal(calls[1].body.initial_prompt, undefined);
   assert.equal(calls[0].signal.aborted, true);
   assert.deepEqual(heard, ['কেমন আছো?']);
   stream.close();
