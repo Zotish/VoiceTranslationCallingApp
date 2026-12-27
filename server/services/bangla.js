@@ -14,15 +14,15 @@ const spoken = new Map(Object.entries({
 
 function normalizeBangla(text) {
   return text.normalize().trim()
-    .replace(/(cancel|send|pay|call|book|confirm|change|delete|share|check|ক্যানসেল|ক্যান্সেল|কনফার্ম|চেক|সেন্ড|দেরি|ভুল|বাতিল|ফোন|কল|বুক|অপেক্ষা|পেমেন্ট|পরিবর্তন)\s+করোনা(?=[।.?!]*$)/iu, '$1 কোরো না')
-    .replace(/\sকোরোনা(?=[।.?!]*$)/u, ' কোরো না')
+    .replace(/(cancel|send|pay|call|book|confirm|change|delete|share|check|ক্যানসেল|ক্যান্সেল|কনফার্ম|চেক|সেন্ড|দেরি|ভুল|বাতিল|ফোন|কল|বুক|অপেক্ষা|পেমেন্ট|পরিবর্তন)[,،]?\s+করোনা(?=[\p{P}\s]*$)/iu, '$1 কোরো না')
+    .replace(/(^|[\s\p{P}])কোরোনা(?=$|[\s\p{P}])/gu, '$1কোরো না')
     .replace(/[\p{Script=Bengali}\u200c\u200d]+/gu, word => spoken.get(word) ?? word);
 }
 
 function validEnglish(source, english) {
   // Do not guess between a fused negative imperative and the illness.
-  if (/\sকরোনা[।.?!]*$/u.test(source)) return false;
-  if (/(?:^|\s)(?:কোরো|করো|করবেন|করিও|করিস|koro|korben)\s+(?:না|na)(?=$|[\s।?!.,])/iu.test(source)) {
+  if (/(?:^|[\s\p{P}])করোনা[\p{P}\s]*$/u.test(source)) return false;
+  if (/(?:^|[\s\p{P}])(?:কোরো|করো|করবেন|করিও|করিস|koro|korben)\s+(?:না|na)(?=$|[\s\p{P}])/iu.test(source)) {
     if (!/\b(?:do not|don['’]t|never|must not|should not|shouldn['’]t|avoid)\b/i.test(english)) return false;
     if (/\b(?:corona|covid)\b/i.test(english)) return false;
   }

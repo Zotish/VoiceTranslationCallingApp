@@ -9,6 +9,9 @@ test('colloquial Bangla keeps names, numbers and negative instructions distinct'
   assert.equal(normalizeBangla('করোনা ভাইরাস'), 'করোনা ভাইরাস');
   assert.equal(validEnglish('কানশেল করোনা।', 'Cancel it due to Corona.'), false);
   assert.equal(validEnglish('ক্যানসেল, কোরো না।', 'The meeting is cancelled, not corona.'), false);
+  for (const text of ['মিটিং, কোরোনা,', 'cancel,করোনা…', 'মিটিং কোরোনা!', 'কোরোনা, প্লিজ']) {
+    assert.equal(validEnglish(normalizeBangla(text), 'The meeting is cancelled.'), false);
+  }
   assert.equal(validEnglish('ক্যানসেল কোরো না।', "Don't cancel the meeting."), true);
   assert.equal(needsReview('আমি বাসায় যাব', 'I will go to Bashundhara tomorrow.'), true);
   assert.equal(needsReview('আমি বাসায় যাব', 'I will go home tomorrow.'), false);
