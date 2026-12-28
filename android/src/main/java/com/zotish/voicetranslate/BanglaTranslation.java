@@ -21,8 +21,21 @@ import java.util.function.Consumer;
 final class BanglaTranslation {
     private static final TranslateRemoteModel MODEL = new TranslateRemoteModel.Builder("bn").build();
 
-    static boolean installed() throws Exception {
-        return Tasks.await(RemoteModelManager.getInstance().isModelDownloaded(MODEL), 20, TimeUnit.SECONDS);
+    private static boolean installed(BooleanSupplier cancelled, Consumer<String> status) throws Exception {
+        Task<Boolean> check = RemoteModelManager.getInstance().isModelDownloaded(MODEL);
+        long started = System.nanoTime();
+        boolean notified = false;
+        while (!check.isComplete()) {
+            if (cancelled.getAsBoolean()) throw new CancellationException();
+            long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started);
+            if (seconds >= 90) throw new TimeoutException("Android model service not responding");
+            if (!notified && seconds >= 3) {
+                status.accept("Waiting for the Android model service...");
+                notified = true;
+            }
+            Thread.sleep(100);
+        }
+        return Tasks.await(check);
     }
 
     // DownloadManager only exposes this app's downloads. Read counters, never
@@ -43,7 +56,7 @@ final class BanglaTranslation {
     }
 
     static void install(Context context, BooleanSupplier cancelled, Consumer<String> status) throws Exception {
-        if (installed()) return;
+        if (installed(cancelled, status)) return;
         for (int attempt = 0; attempt < 2; attempt++) {
             if (cancelled.getAsBoolean()) throw new CancellationException();
             status.accept(attempt == 0 ? "Downloading translation pack..." : "Retrying translation pack...");
@@ -59,23 +72,39 @@ final class BanglaTranslation {
                     lastStatus = message;
                 }
                 if (System.nanoTime() >= deadline) {
-                    if (installed()) return;
+                    if (installed(cancelled, status)) return;
                     throw new TimeoutException("Translation download pending");
                 }
                 Thread.sleep(250);
             }
-            if (installed()) return;
+            if (job.isSuccessful() || installed(cancelled, status)) return;
             if (attempt == 1) throw new IllegalStateException("Translation download failed", job.getException());
             Thread.sleep(1500);
         }
     }
 
-    static Translator open() throws Exception {
-        if (!installed()) throw new IllegalStateException("Missing Bangla translation model");
+    static Translator open(BooleanSupplier cancelled, Runnable slow) throws Exception {
+        // The first translation is also the readiness check. Never request a
+        // download when opening a call. Reuse the same task on slow devices.
+        if (cancelled.getAsBoolean()) throw new CancellationException();
         Translator translator = Translation.getClient(new TranslatorOptions.Builder()
             .setSourceLanguage("bn").setTargetLanguage("en").build());
         try {
-            Tasks.await(translator.translate("হ্যালো"), 30, TimeUnit.SECONDS);
+            Task<String> warm = translator.translate("হ্যালো");
+            long started = System.nanoTime();
+            boolean notified = false;
+            while (!warm.isComplete()) {
+                if (cancelled.getAsBoolean()) throw new CancellationException();
+                long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started);
+                if (seconds >= 55) throw new TimeoutException("Local translator startup");
+                if (!notified && seconds >= 3) {
+                    slow.run();
+                    notified = true;
+                }
+                Thread.sleep(50);
+            }
+            if (!warm.isSuccessful() || warm.getResult() == null || warm.getResult().trim().isEmpty())
+                throw new IllegalStateException("Offline translator unavailable", warm.getException());
             return translator;
         } catch (Exception error) {
             translator.close();

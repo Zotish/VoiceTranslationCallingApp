@@ -8,7 +8,7 @@ final class BanglaWords {
     private static final Pattern IMPERATIVE = Pattern.compile("(?:^| )(?:কর|কোরো|করো|করবেন|দাও|দিন|পাঠাও|পাঠাব|যাব|যামু|যাও)$");
 
     static int endFrames(String text) {
-        if (CLOSED.matcher(text).find()) return 4;
+        if (CLOSED.matcher(text).find()) return 3;
         return IMPERATIVE.matcher(text).find() ? 9 : 6;
     }
 

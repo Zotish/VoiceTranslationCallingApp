@@ -4,6 +4,32 @@ import { Avatar, Icon } from '../components/Icon';
 import { LANGUAGES } from '../services/languages';
 import { errorMessage } from '../services/api';
 import { startDeviceSpeech, banglaEnabled, setBanglaEngine } from '../services/localSpeech';
+import { checkOnPhone } from '../services/banglaCheck';
+
+function OfflineCheck() {
+  const job = useRef(null);
+  const [result, setResult] = useState(null);
+  const running = result && !result.done;
+  useEffect(() => () => job.current?.close(), []);
+  function toggle() {
+    job.current?.close();
+    if (running) setResult(null);
+    else job.current = checkOnPhone(setResult);
+  }
+  return <section className="form-stack" aria-label="Offline test">
+    <small>One sentence, played only on this phone. Allow the microphone and install an offline English voice.</small>
+    <button className="button primary" onClick={toggle}>
+      {running ? 'Stop test' : result ? 'Test again' : 'Test offline'}
+    </button>
+    {result && <div className="notice" role="status">
+      <strong>{result.message}</strong>
+      {result.original && <p lang="bn">{result.original}</p>}
+      {result.text && <p lang="en">{result.text}</p>}
+      {result.ms != null && <small>{result.ms} ms · End of speech to local playback start</small>}
+      {result.action === 'review' && <small>In a call, this needs your approval before sending.</small>}
+    </div>}
+  </section>;
+}
 
 function BanglaSetup() {
   const job = useRef(null);
@@ -43,7 +69,8 @@ function BanglaSetup() {
     <p>Recognize Bangla on this phone without Android speech packs. Names and regional speech may be misheard.</p>
     <small>Use Wi-Fi to install the speech and translation packs. Your contact needs an offline English voice. Calls still need a connection.</small>
     {status && <p role="status" className="notice">{status}</p>}
-    <button className="button primary" onClick={prepare}>{busy ? 'Cancel setup' : enabled ? 'Turn off beta' :
+    {enabled && <OfflineCheck />}
+    <button className={enabled ? 'button' : 'button primary'} onClick={prepare}>{busy ? 'Cancel setup' : enabled ? 'Turn off beta' :
       window.BanglaSpeech.installed() ? 'Check and enable' : 'Download and enable'}</button>
     <small>Vosk by Alpha Cephei, int8 conversion by bbbipul. Recognition powered by sherpa-onnx.</small>
   </div>;

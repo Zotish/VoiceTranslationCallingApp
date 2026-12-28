@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { bindTranslations, probeDeviceSpeech, startDeviceSpeech, checkBanglaPhrase, setBanglaEngine } from './localSpeech';
+import { bindTranslations, probeDeviceSpeech, startDeviceSpeech, checkBanglaPhrase, setBanglaEngine, preloadBangla } from './localSpeech';
 import { createCaptionCapture } from './captionCapture';
 
 vi.mock('./captionCapture', () => ({ createCaptionCapture: vi.fn() }));
@@ -9,6 +9,21 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('prewarming is opt-in, direction-specific and never starts audio or a download', () => {
+  const bridge = { prepare: vi.fn(), start: vi.fn(), preload: vi.fn() };
+  vi.stubGlobal('BanglaSpeech', bridge);
+  preloadBangla('bn', 'en');
+  setBanglaEngine(true);
+  preloadBangla('en', 'bn');
+  preloadBangla('bn', 'hi');
+  expect(bridge.preload).not.toHaveBeenCalled();
+  preloadBangla('bn', 'en');
+  expect(bridge.preload).toHaveBeenCalledOnce();
+  expect(bridge.prepare).not.toHaveBeenCalled();
+  expect(bridge.start).not.toHaveBeenCalled();
+  expect(createCaptionCapture).not.toHaveBeenCalled();
 });
 
 test('Bangla works without an Android speech service and setup never opens a microphone', () => {

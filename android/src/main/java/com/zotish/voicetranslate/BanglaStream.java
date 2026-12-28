@@ -5,6 +5,7 @@ import com.k2fsa.sherpa.onnx.OnlineRecognizer;
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OnlineStream;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.function.BiConsumer;
 
 // All recognizer objects are owned by one worker thread. Audio never goes to
@@ -12,7 +13,11 @@ import java.util.function.BiConsumer;
 final class BanglaStream implements AutoCloseable {
     private final OnlineRecognizer recognizer;
     private final ArrayDeque<float[]> lead = new ArrayDeque<>();
-    private final BiConsumer<String, Boolean> result;
+    private BiConsumer<String, Boolean> result;
+    // At most four seconds of this utterance for one speculative endpoint.
+    private final ArrayList<float[]> replay = new ArrayList<>();
+    private boolean previewed;
+    private boolean tentative;
     private OnlineStream stream;
     private String partial = "";
     private int frames;
@@ -52,6 +57,19 @@ final class BanglaStream implements AutoCloseable {
 
     double lastVoiceMs;
 
+    void reset(BiConsumer<String, Boolean> callback) {
+        if (stream != null) stream.release();
+        stream = null;
+        result = callback;
+        partial = "";
+        candidate = null;
+        frames = quiet = voiced = boundary = 0;
+        lastVoiceMs = 0;
+        previewed = tentative = false;
+        replay.clear();
+        lead.clear();
+    }
+
     private static boolean nearSilence(float[] frame) {
         double energy = 0;
         for (float sample : frame) energy += sample * sample;
@@ -68,7 +86,20 @@ final class BanglaStream implements AutoCloseable {
             energy += (double)value * value;
         }
         boolean speech = energy > 160.0 * 160 * samples.length;
-        if (stream == null && candidate != null && !speech) {
+        if (tentative) {
+            if (!speech) {
+                replay.add(samples);
+                if (++quiet >= boundary) commit();
+                return;
+            }
+            // The pause was inside a sentence. Reconstruct the same decoder
+            // state, including quiet frames but excluding synthetic lookahead.
+            candidate = null;
+            tentative = false;
+            stream = recognizer.createStream("");
+            for (float[] frame : replay) stream.acceptWaveform(frame, 16000);
+            replay.clear();
+        } else if (stream == null && candidate != null && !speech) {
             if (++quiet >= boundary) commit();
             return;
         }
@@ -82,17 +113,25 @@ final class BanglaStream implements AutoCloseable {
             // silence change how the transducer divides a new utterance.
             while (!lead.isEmpty() && nearSilence(lead.peek())) lead.removeFirst();
             stream = recognizer.createStream("");
-            for (float[] frame : lead) stream.acceptWaveform(frame, 16000);
+            for (float[] frame : lead) {
+                stream.acceptWaveform(frame, 16000);
+                if (!previewed) replay.add(frame);
+            }
             lead.clear();
         }
         frames++;
         if (speech) { voiced++; quiet = 0; lastVoiceMs = capturedMs; }
         else quiet++;
         stream.acceptWaveform(samples, 16000);
-        boolean end = quiet >= 4 || frames >= 450;
+        if (!previewed) {
+            if (frames <= 100) replay.add(samples);
+            else { replay.clear(); previewed = true; }
+        }
+        boolean preview = !previewed && quiet == 2 && voiced >= 8;
+        boolean end = preview || quiet >= 4 || frames >= 450;
         if (end) {
             // Flush model lookahead in memory, not by waiting another 640 ms.
-            stream.acceptWaveform(new float[14080], 16000);
+            stream.acceptWaveform(new float[preview ? 15360 : 14080], 16000);
             stream.inputFinished();
         }
         if (!end && !recognizer.isReady(stream)) return;
@@ -103,9 +142,22 @@ final class BanglaStream implements AutoCloseable {
             stream.release();
             stream = null;
             candidate = voiced >= 4 ? BanglaWords.normalize(text) : null;
+            previewed = true;
+            tentative = preview && candidate != null && !candidate.isEmpty();
+            if (preview && !tentative) {
+                // No stable text yet. Continue from the real samples.
+                stream = recognizer.createStream("");
+                for (float[] frame : replay) stream.acceptWaveform(frame, 16000);
+                replay.clear();
+                candidate = null;
+                return;
+            }
+            if (!tentative) replay.clear();
             if (candidate == null || candidate.isEmpty()) {
                 frames = quiet = voiced = 0;
-                partial = candidate = null;
+                partial = "";
+                candidate = null;
+                previewed = false;
                 return;
             }
             // Start translation now, but hold open clauses in case the next
@@ -121,6 +173,8 @@ final class BanglaStream implements AutoCloseable {
 
     private void commit() {
         String text = candidate;
+        replay.clear();
+        previewed = tentative = false;
         candidate = null;
         partial = "";
         frames = quiet = voiced = 0;
@@ -128,8 +182,7 @@ final class BanglaStream implements AutoCloseable {
     }
 
     @Override public void close() {
-        if (stream != null) stream.release();
-        stream = null;
+        reset(null);
         recognizer.release();
     }
 }

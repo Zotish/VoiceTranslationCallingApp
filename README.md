@@ -2,7 +2,7 @@
 
 VoiceTranslate supports one-to-one voice calls and optional spoken translations. WebRTC carries the original microphone audio. The Android on-device mode uses Google Translate through [ML Kit](https://developers.google.com/ml-kit/language/translation) for Bangla and English. See [Cloud Translation](https://cloud.google.com/translate) for Google's translation services.
 
-## On-device Bangla streaming (Android 1.8.1)
+## On-device Bangla streaming (Android 1.8.2 beta)
 
 The signed Android phone build supports arm64-v8a and armeabi-v7a. This APK does
 not target x86 or x86_64. Both participants should update. During setup select
@@ -10,6 +10,17 @@ not target x86 or x86_64. Both participants should update. During setup select
 is off by default and can be disabled with **Turn off beta**. Setup checks
 the model without opening a microphone. A cancelled speech download resumes
 when supported by the host. Do not start setup in an active call.
+
+For a real-device check without USB, open **Settings > Bangla speech** after setup.
+Stay on that screen, disconnect Wi-Fi and mobile data if testing offline,
+then tap **Test offline** and allow the mic. Speak one sentence when prompted.
+This uses a single local input, stops the microphone before playback and does
+not dial a contact or send speech to the cloud. Check both texts, especially
+the names, amounts and negation. The displayed time is from the end of the
+last detected voiced frame to Android's utterance-start callback. This is not
+physical speaker onset, a two-device measurement or the time to load models.
+The local test previews review-only phrases; it rejects unsafe translations.
+Leaving the screen cancels the test. Restore connectivity before making a call.
 
 - Bangla to English no longer depends on the Android system speech service.
   The phone downloads the [int8 conversion](https://huggingface.co/bbbipul/vosk-small-streaming-bn-int8)
@@ -31,7 +42,10 @@ when supported by the host. Do not start setup in an active call.
   has been removed, turn the beta off and re-enable it in Settings to repair it.
 - Speech runs in 40 ms PCM frames at 16 kHz. The model has its own longer
   decoding cadence. A beam decoder uses a domain vocabulary with the model's
-  original Bengali subword scores. The endpoint flushes lookahead at 160 ms,
+  original Bengali subword scores. A tentative endpoint can start decoding
+  after 80 ms of quiet. If speech resumes, the recognizer rebuilds from real
+  frames instead of speaking the unfinished text. This is bounded to one
+  replay per short utterance. The earliest commit is 120 ms. The engine
   holds ordinary clauses until 240 ms and waits 360 ms for certain verbs
   that could be followed by negation. A partial result can prepare translation but
   cannot trigger playback. The 40 ms frame size is not end-to-end latency.
@@ -41,7 +55,10 @@ when supported by the host. Do not start setup in an active call.
   commitments. Other phrases still use ML Kit. Regional spellings and
   phonetic corrections are context-dependent suggestions, not a general
   dialect model. Verify the recipient and time before approving a phrase.
-  On a 1.8.1 Android receiver, direct English speech requires an installed
+  When enabled, the installed models can be prepared as a call starts.
+  Models may remain warm for up to two minutes after use. Audio frames,
+  prediction state and recognition streams are cleared on stopping.
+  On a 1.8.1 or newer Android receiver, direct English speech requires an installed
   local English TTS voice. No switch to a network-only voice occurs.
   No automatic cloud fallback. This is an opt-in feature with limited validation,
   not a guarantee of regional accent or Banglish accuracy.
@@ -73,7 +90,7 @@ the voice phase. This measures the local pipeline to the first non-zero audio
 buffer in Android's local synthesis callback, not the first sound at the speaker.
 It runs the decoder, normalization, intent parser, ML Kit fallback and local TTS
 on one emulator. It intentionally reports unfiltered output to find mistakes.
-It excludes WebRTC, the WebView, prediction reuse, UI safety checks, physical
+It includes prediction reuse but excludes WebRTC, the WebView, UI safety checks, physical
 speaker playback, model/voice warm-up and time spent reviewing a phrase.
 
 ~~~sh
@@ -85,6 +102,12 @@ adb shell am instrument -w -e phase setup com.zotish.voicetranslate.test/com.zot
 adb shell am instrument -w -e phase voice com.zotish.voicetranslate.test/com.zotish.voicetranslate.BanglaCheck
 # To isolate a failure use phase asr, translation, or tts.
 ~~~
+
+Pipe the voice run's output to `node android/tests/report.mjs` to reject
+failed or incomplete runs and compute median and p95 for one utterance per
+file. The offline test generates audio even for rejected or private review
+suggestions. The report labels these with the app's safety policy. Independently
+check meaning before treating a sent phrase as correct.
 
 For regression checks, use the same inputs before and after a change. The
 three development phrases were "আজকের মিটিংটা ক্যানসেল কোরো না।",

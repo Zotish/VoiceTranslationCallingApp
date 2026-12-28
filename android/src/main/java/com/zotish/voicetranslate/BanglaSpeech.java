@@ -7,7 +7,8 @@ import android.webkit.WebView;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.nl.translate.Translator;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,9 +18,14 @@ final class BanglaSpeech {
     private final Activity activity;
     private final WebView browser;
     private final BanglaPack pack;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    // Worker-confined, never retain a stream, prediction or callback across calls.
+    private BanglaStream engine;
+    private Translator translator;
+    private ScheduledFuture<?> expiry;
     private volatile Session active;
-    private boolean destroyed;
+    private volatile boolean destroyed;
+    private boolean preloading;
 
     BanglaSpeech(Activity activity, WebView browser) {
         this.activity = activity;
@@ -28,6 +34,30 @@ final class BanglaSpeech {
     }
 
     @JavascriptInterface public boolean installed() { return pack.present(); }
+    // Invoked only for calls after the user opted in. No download, audio
+    // capture or translation of user data is allowed during preloading.
+    @JavascriptInterface public synchronized void preload() {
+        if (destroyed || active != null || preloading) return;
+        preloading = true;
+        worker.execute(() -> {
+            try {
+                if (destroyed) return;
+                if (engine == null || translator == null) {
+                    releaseModels();
+                    if (!pack.verified()) return;
+                    pack.vocabulary(activity.getAssets());
+                    translator = BanglaTranslation.open(() -> destroyed, () -> {});
+                    if (!destroyed) engine = new BanglaStream(pack, null);
+                }
+                keepWarm();
+            } catch (Exception | LinkageError error) {
+                // Preloading is optional. A real start will surface any failure.
+                releaseModels();
+            } finally {
+                synchronized (BanglaSpeech.this) { preloading = false; }
+            }
+        });
+    }
     @JavascriptInterface public void prepare(String id) { begin(id, true); }
     @JavascriptInterface public void start(String id, String from, String to) {
         if ("bn".equals(from) && "en".equals(to)) begin(id, false);
@@ -50,7 +80,7 @@ final class BanglaSpeech {
         }
         worker.execute(() -> {
             try {
-                if (active == session && session.ready) session.engine.accept(Base64.decode(data, Base64.NO_WRAP), capturedMs);
+                if (active == session && session.ready) engine.accept(Base64.decode(data, Base64.NO_WRAP), capturedMs);
             } catch (RuntimeException | LinkageError error) {
                 session.fail("Local speech stopped. Please retry.");
             } finally { session.pending.decrementAndGet(); }
@@ -68,17 +98,35 @@ final class BanglaSpeech {
     synchronized void destroy() {
         destroyed = true;
         if (active != null) stop(active.id);
+        worker.execute(this::releaseModels);
         worker.shutdown();
+    }
+
+    private void releaseModels() {
+        if (expiry != null) expiry.cancel(false);
+        expiry = null;
+        if (engine != null) engine.close();
+        if (translator != null) translator.close();
+        translator = null;
+        engine = null;
+    }
+
+    private synchronized void keepWarm() {
+        if (destroyed) {
+            releaseModels();
+            return;
+        }
+        if (expiry != null) expiry.cancel(false);
+        engine.reset(null);
+        expiry = worker.schedule(this::releaseModels, 120, TimeUnit.SECONDS);
     }
 
     private final class Session {
         final String id;
         final AtomicInteger pending = new AtomicInteger();
         volatile boolean ready;
-        Translator translator;
-        BanglaStream engine;
-        String hypothesis;
-        Task<String> prediction;
+        BanglaSession speech;
+        volatile boolean healthy;
         Session(String id) { this.id = id; }
 
         void emit(String type, String value, String original) {
@@ -93,6 +141,7 @@ final class BanglaSpeech {
 
         void fail(String message) {
             ready = false;
+            healthy = false;
             emit("error", message, "");
             activity.runOnUiThread(() -> stop(id));
         }
@@ -100,29 +149,37 @@ final class BanglaSpeech {
         void load(boolean setupOnly) {
             try {
                 if (active != this) return;
-                if (setupOnly) {
-                    BanglaTranslation.install(activity, () -> active != this, message -> emit("status", message, ""));
-                }
+                if (expiry != null) expiry.cancel(false);
+                if (engine == null || translator == null || setupOnly) {
+                    releaseModels();
+                    if (setupOnly) {
+                        BanglaTranslation.install(activity, () -> active != this, message -> emit("status", message, ""));
+                    }
+                    if (active != this) return;
+                    emit("status", "Checking Bangla pack...", "");
+                    if (setupOnly) {
+                        pack.ensure(() -> active != this, pct -> emit("status", "Downloading Bangla speech: " + pct + "%", ""));
+                    } else if (!pack.verified()) {
+                        fail("Check Bangla speech in Settings before calling.");
+                        return;
+                    }
+                    if (active != this) return;
+                    pack.vocabulary(activity.getAssets());
+                    emit("status", "Preparing English translation...", "");
+                    translator = BanglaTranslation.open(() -> active != this,
+                        () -> emit("status", "Starting offline translator. No download needed...", ""));
+                    if (active != this) return;
+                    emit("status", "Starting Bangla speech...", "");
+                    engine = new BanglaStream(pack, this::translate);
+                } else engine.reset(this::translate);
                 if (active != this) return;
-                emit("status", "Checking Bangla pack...", "");
-                if (setupOnly) {
-                    pack.ensure(() -> active != this, pct -> emit("status", "Downloading Bangla speech: " + pct + "%", ""));
-                } else if (!pack.verified()) {
-                    fail("Check Bangla speech in Settings before calling.");
-                    return;
-                }
-                if (active != this) return;
-                emit("status", "Preparing English translation...", "");
-                pack.vocabulary(activity.getAssets());
-                translator = BanglaTranslation.open();
-                if (active != this) return;
-                emit("status", "Starting Bangla speech...", "");
-                engine = new BanglaStream(pack, this::translate);
-                if (active != this) return;
+                speech = new BanglaSession(translator);
+                healthy = true;
                 ready = !setupOnly;
                 emit("ready", "", "");
             } catch (java.util.concurrent.TimeoutException error) {
-                fail("Translation pack not ready. Retry setup on Wi-Fi with Android Download Manager enabled.");
+                fail(setupOnly ? "Setup is taking too long. Check Download Manager and retry on Wi-Fi."
+                    : "Offline translation is slow to start. Close other apps and retry.");
             } catch (java.io.IOException error) {
                 fail("Could not download or verify Bangla speech. Check storage and retry on Wi-Fi.");
             } catch (IllegalStateException error) {
@@ -135,16 +192,10 @@ final class BanglaSpeech {
         void translate(String text, boolean complete) {
             if (active != this || !ready || text.isEmpty()) return;
             if (!complete) {
-                if (prediction != null && !prediction.isComplete()) return;
-                hypothesis = text;
-                prediction = BanglaTranslation.translate(translator, text);
+                speech.preview(text);
                 return;
             }
-            // Only reuse a translation when the final transcript matches exactly.
-            Task<String> task = text.equals(hypothesis) && prediction != null
-                    && (!prediction.isComplete() || prediction.isSuccessful()) ? prediction : BanglaTranslation.translate(translator, text);
-            prediction = null;
-            hypothesis = null;
+            Task<String> task = speech.confirm(text);
             try {
                 String translated = Tasks.await(task, 1, TimeUnit.SECONDS);
                 if (translated == null || translated.trim().isEmpty()) throw new IllegalStateException();
@@ -154,8 +205,12 @@ final class BanglaSpeech {
 
         void close() {
             ready = false;
-            if (engine != null) engine.close();
-            if (translator != null) translator.close();
+            speech = null;
+            if (!healthy || worker.isShutdown()) {
+                releaseModels();
+                return;
+            }
+            keepWarm();
         }
     }
 }

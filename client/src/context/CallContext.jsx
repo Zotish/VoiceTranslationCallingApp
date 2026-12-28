@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useSocket } from './SocketContext';
 import { useAuth } from './AuthContext';
-import { canTranslateLocally, probeDeviceSpeech, startDeviceSpeech, checkBanglaPhrase } from '../services/localSpeech';
+import { canTranslateLocally, probeDeviceSpeech, startDeviceSpeech, checkBanglaPhrase, preloadBangla } from '../services/localSpeech';
 import { createPeerCall, requestSignal } from '../services/peerCall';
 import { createCaptionCapture } from '../services/captionCapture';
 import { prepareVoice, voiceOutput } from '../services/voiceOutput';
@@ -102,6 +102,7 @@ export function CallProvider({ children }) {
   function startSession({ id, peer, offer }) {
     if (current.current) return false;
     prepareVoice(user.language);
+    preloadBangla(user.language, peer.language);
     const outgoing = !offer;
     setIncoming(null);
     setCaptions([]);
