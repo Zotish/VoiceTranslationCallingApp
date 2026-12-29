@@ -18,6 +18,9 @@ test('conversation slots preserve roles, time, polarity and regional inflections
   const examples = [
     ['আপনি কি আমারে শুনতে পাচ্ছেন', 'Can you hear me?', false],
     ['তুমিকি আমাকে শুন্তে পাতছো।', 'Can you hear me?', false],
+    ['তুমি কেমো নাছো।', 'How are you?', false],
+    ['পেমেন্ট পাইছি।', 'I received the payment.', true],
+    ['আমি সকালে আটটায় তোমাকে মেসেজ পাথাভো না', 'I will not send the message to you at 8 AM.', true],
     ['তুমি কি আমা কি শুন্তে পাতছো।', 'Can you hear me?', false],
     ['আজকের মিটুটা কেন্শেল, কোরোনা,', "Please do not cancel today's meeting.", true],
     ['আমিকাল কে আফিসে জামো', 'I will go to the office tomorrow.', false],

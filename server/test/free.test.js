@@ -18,6 +18,7 @@ test('colloquial Bangla keeps names, numbers and negative instructions distinct'
   assert.equal(needsReview('কাল সকালে মিটিং আছে', 'There is a meeting tomorrow morning.'), false);
   assert.equal(needsReview('আমি বাসায় যাব', 'I will go home tomorrow.'), false);
   assert.equal(needsReview('Rahim কে ফোন দিন', 'Call Rahim.'), false);
+  assert.equal(needsReview('তুমি কেমন আছ?', 'You are not well.'), true);
   assert.equal(needsReview('Rahim কে ইনভয়েস দিন', 'Send the invoice to Rahim.'), true);
   assert.equal(normalizeBangla('করিমকে ৫০০ পাঠামু'), 'করিমকে ৫০০ পাঠাব');
   assert.equal(validEnglish('আজ ৫০০ পাঠাব না।', 'I will send 500 today.'), false);

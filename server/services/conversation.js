@@ -48,7 +48,7 @@ function conversation(raw) {
     const when = time ? days.get(m[1]) + ' at ' + time : (days.get(m[1]) === 'today' ? 'this' : 'tomorrow') + ' ' + period;
     return result('There is a ' + what + ' ' + when + '.', true);
   }
-  m = text.match(/^আমি (টাকা|পেমেন্ট|payment|ফাইল|file) (পেয়েছি|পাইনি)$/u);
+  m = text.match(/^(?:আমি )?(টাকা|পেমেন্ট|payment|ফাইল|file) (পেয়েছি|পাইনি)$/u);
   if (m) {
     const thing = m[1] === 'টাকা' ? 'money' : /ফাইল|file/.test(m[1]) ? 'file' : 'payment';
     return result((m[2] === 'পাইনি' ? 'I have not received the ' : 'I received the ') + thing + '.', true);
@@ -70,7 +70,7 @@ function conversation(raw) {
   const delivery = text.replace(/(দুপুর|সকাল|বিকেল|রাত)(ে?) (\S+?)তাজ /u, '$1$2 $3টায় ')
     .replace(/ (?:ক্লাজেন্টকে|লাজেন্টকে|লাজেন তকে|লাজেন ত্বকে|ক্লাজেন ত্বকে) /u, ' ক্লায়েন্টকে ')
     .replace(/ (?:ইন্ভয়েশ|ইন ভাজেশ|ইনভোশ|ইনভোজেশ|ইনভোস্ট|ইনভোস) /u, ' invoice ')
-    .replace(/ পাথাবো?(?= না$|$)/u, ' পাঠাব');
+    .replace(/ পা[ঠথ]া[বভ]ো?(?= না$|$)/u, ' পাঠাব');
   m = delivery.match(/^আমি (?:(আজ|আজকে|কাল|কালকে|আগামীকাল) )?(?:(সকালে?|দুপুরে?|বিকেলে?|রাতে?) (\S+?)টা(?:য়)? )?(?:(client কে|\S+কে|(?:ক্লাজেন|লাজেন) (?:ত্বকে|তোকে)) )?(\S+?)(?:টা|টি)? পাঠাবো?( না)?$/u);
   if (m) {
     const at = m[2] && clock(m[2],m[3]);

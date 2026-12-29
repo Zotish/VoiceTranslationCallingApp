@@ -18,6 +18,7 @@ function normalizeBangla(text) {
   return text.normalize().trim()
     .replace(/^আমি(আজ|কাল|আগামীকাল)(?=কে|\s)/u, 'আমি $1')
     .replace(/^(তুমি|আপনি|তুই)কি(?=\s)/u, '$1 কি')
+    .replace(/^(তুমি|আপনি|আপনে|তুই) কেমো? না(ছো|ছ|ছেন|ছিস)(?=[।?!.]*$)/u, '$1 কেমন আ$2')
     .replace(/^(আজ|কাল) কে (?=(?:সকাল|শোকাল|দুপুর|বিকেল|রাত))/u, '$1কে ')
     .replace(/(^|\s)(?:শোকালে)(?=\s)/gu, '$1সকালে')
     .replace(/(^|\s)আমা (?:কে|কি) (?=শু|দেখ)/gu, '$1আমাকে ')
@@ -64,6 +65,9 @@ function validEnglish(source, english) {
 }
 
 function needsReview(source, english) {
+  // Do not introduce a negative statement into an affirmative utterance.
+  if (/(?:\b(?:no|not|never|cannot|nothing|nobody|nowhere|without|unable)\b|n['’]t\b)/i.test(english) &&
+      !/(?:^|\s)(?:না|নাই|নেই|নয়|নয়|করিনি|হয়নি|হয়নি|পাইনি|পারিনি|যাইনি|দিইনি|না।)(?=$|[\s।?!.,])/iu.test(source)) return true;
   if (/[০-৯0-9]/u.test(source) || /\d/.test(english) ||
       /\b(?:invoice|payment|cancel|transfer|amount|visa|account|deadline|address|loan)\b/i.test(english)) return true;
   // A capitalized destination or payee may be a transliteration, or an ASR
