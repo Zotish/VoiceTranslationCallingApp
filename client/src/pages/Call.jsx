@@ -210,7 +210,7 @@ export default function Call() {
           </div>
           <VoiceControl key={call.id} call={call} start={toggleTranslation} stop={useOriginalVoice} />
           {call.review && <section className="sheet" aria-label="Check translation" aria-live="polite">
-            <small>Check the translation before sending</small>
+            <small>Possible meaning. Send only if correct.</small>
             {call.reviewSource && <p lang="bn">{call.reviewSource}</p>}
             <p lang="en">{call.review}</p>
             <div className="row">

@@ -29,6 +29,12 @@ final class BanglaIntent {
         "সাত","7", "আট","8", "নয়","9", "দশ","10", "এগারো","11", "বারো","12");
     private static final Pattern COMMAND = Pattern.compile(
         "(?:(আজকের|আগামীকালের|আগামিকালের) )?(\\S+?)(?:টা|টি)? (\\S+) (?:করো|কোরো|করবেন|করুন)( না)?");
+    private static final Pattern PERCEPTION = Pattern.compile(
+        "(?:তুমি|আপনি|আপনে|তুই) (?:কি )?(আমাকে|আমাদের) (শুনতে|দেখতে) (?:পাচ্ছ|পাচ্ছো|পাচ্ছেন|পারছেন|পাইতেছ|পাইতেছেন)");
+    private static final Pattern SCHEDULE = Pattern.compile(
+        "(আজ|আজকে|কাল|কালকে|আগামীকাল) (সকালে|দুপুরে|বিকেলে|রাতে) (মিটিং|মৃত|মৃত্যুন|কল|ফ্লাইট) আছে");
+    private static final Pattern MOVEMENT = Pattern.compile(
+        "আমি (?:(আজ|আজকে|কাল|কালকে|আগামীকাল) )?(বাসায়|বাড়িতে|অফিসে|স্কুলে) (যাবো?|ফিরবো?)( না)?");
     private static final Pattern SEND = Pattern.compile(
         "আমি (?:(আজ|আজকে|আগামীকাল|আগামিকাল|কাল|কালকে) )?" +
         "(?:(সকাল|সকালে|দুপুর|দুপুরে|বিকেল|বিকেলে|রাত|রাতে) (\\S+?)টায় )?" +
@@ -46,6 +52,30 @@ final class BanglaIntent {
 
     static String translate(String text) {
         String phrase = normal(text.trim().replaceFirst("[।.!]+$", ""));
+        Matcher perception = PERCEPTION.matcher(phrase);
+        if (perception.matches()) {
+            return "Can you " + (perception.group(2).equals("শুনতে") ? "hear" : "see") +
+                (perception.group(1).equals("আমাকে") ? " me?" : " us?");
+        }
+        Matcher movement = MOVEMENT.matcher(phrase);
+        if (movement.matches()) {
+            String day = DAYS.get(movement.group(1));
+            String place = movement.group(2);
+            String target = place.equals("অফিসে") ? "to the office" : place.equals("স্কুলে") ? "to school" : "home";
+            return "I will " + (movement.group(4) == null ? "" : "not ") +
+                (movement.group(3).startsWith("ফ") ? "return " : "go ") + target + (day == null ? "" : " " + day) + ".";
+        }
+        Matcher schedule = SCHEDULE.matcher(phrase);
+        if (schedule.matches()) {
+            String day = DAYS.get(schedule.group(1));
+            String period = schedule.group(2);
+            String part = period.equals("সকালে") ? "morning" : period.equals("রাতে") ? "night" : "afternoon";
+            String event = NOUNS.get(schedule.group(3));
+            // An ambiguous event is a private suggestion only. Keep the
+            // original wording and require explicit speaker confirmation.
+            if (event == null) event = "meeting";
+            return "There is a " + event + " " + (day.equals("today") ? "this" : day) + " " + part + ".";
+        }
         Matcher command = COMMAND.matcher(phrase);
         if (command.matches()) {
             String noun = NOUNS.get(command.group(2));

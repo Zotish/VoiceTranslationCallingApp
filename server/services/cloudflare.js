@@ -1,5 +1,6 @@
 const { oggOpus } = require('./oggOpus');
 const { normalizeBangla, validEnglish, ambiguousCommand } = require('./bangla');
+const { conversation, uncertain, englishConversation } = require('./conversation');
 
 async function request(model, input, signal, timeoutMs) {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -78,9 +79,14 @@ const hints = {
 };
 
 async function translate(text, source, target, signal, topic = 'general') {
+  if (source === 'en' && target === 'bn') {
+    const known = englishConversation(text);
+    if (known) return known;
+  }
   const bangla = source === 'bn' && target === 'en';
   if (bangla) text = normalizeBangla(text);
   if (bangla && ambiguousCommand(text)) throw new Error('Unclear negative instruction');
+  if (bangla && uncertain(text)) throw new Error('Unconfirmed speech');
   const checked = output => {
     if (bangla && !validEnglish(text, output)) throw new Error('Meaning check failed');
     return output;
@@ -134,7 +140,7 @@ function wav(samples, rate) {
   return Buffer.concat([header, samples]).toString('base64');
 }
 
-function openStream({ language, sampleRate, onText, onError, onWarning = () => {}, prepareTranslation, topic = 'general' }) {
+function openStream({ language, sampleRate, onText, onError, onWarning = () => {}, prepareTranslation, topic = 'general', fastSpeech }) {
   const controller = new AbortController();
   const { signal } = controller;
   let chunks = [];
@@ -150,11 +156,38 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
   let delivery = Promise.resolve();
   let preview;
   let previewAttempts = 0;
+  let decoder;
+  let sent = 0;
+
+  function streamSpeech() {
+    if (!fastSpeech || preview || pending >= 3) return;
+    if (!decoder) {
+      // After two false starts skip further speculation, not the final pass.
+      // Bound the audio replay to avoid monopolizing the shared decoder.
+      if (bytes > bytesPerSecond * 5) return;
+      decoder = fastSpeech.create();
+      if (!decoder) return;
+      sent = 0;
+      while (sent < chunks.length && quietFrame(chunks[sent], 32)) sent++;
+      if (chunks.length - sent > 8) {
+        decoder.write(Buffer.concat(chunks.slice(sent)));
+        sent = chunks.length;
+      }
+    }
+    while (sent < chunks.length) decoder.write(chunks[sent++]);
+  }
+
+  function quietFrame(frame, limit) {
+    let energy = 0;
+    for (let i = 0; i < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
+    return energy <= limit ** 2 * frame.length / 2;
+  }
 
   function close() {
     clearTimeout(timer);
     controller.abort();
     preview?.controller.abort();
+    decoder?.close();
     chunks = [];
     lead.length = 0;
   }
@@ -173,7 +206,34 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
     return { audio: pcm(), format: 'wav' };
   }
 
-  function recognize(phrase, requestSignal) {
+  function recognize(phrase, requestSignal, early) {
+    const local = decoder;
+    decoder = null;
+    if (!local) return recognizeCloud(phrase, requestSignal);
+    const cancel = () => local.close();
+    requestSignal.addEventListener('abort', cancel, { once: true });
+    const limit = setTimeout(cancel, 400);
+    return local.finish().then(text => {
+      if (requestSignal.aborted) return {};
+      const prepared = text && conversation(text);
+      if (prepared) {
+        // Only early-commit complete questions. Allow time for a trailing
+        // negative, correction or qualifier on commands and commitments.
+        if (early && !prepared.review && prepared.text.endsWith('?')) {
+          early.confirmable = true;
+          if (preview === early && silence >= bytesPerSecond * 0.12) flush();
+        }
+        console.info('Bengali streaming intent', prepared.review ? 'review' : 'direct');
+        return { text, prepared };
+      }
+      return recognizeCloud(phrase, requestSignal);
+    }).catch(error => ({ error })).finally(() => {
+      clearTimeout(limit);
+      requestSignal.removeEventListener('abort', cancel);
+    });
+  }
+
+  function recognizeCloud(phrase, requestSignal) {
     const started = performance.now();
     const input = {
       audio: phrase.audio, language, task: 'transcribe',
@@ -210,7 +270,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       const text = result.text?.trim();
       if (requestSignal.aborted) return {};
       if (!text) throw new Error('No speech recognized');
-      const prepared = await prepareTranslation?.(text.slice(0, 1000), requestSignal);
+      const prepared = (fastSpeech && conversation(text)) || await prepareTranslation?.(text.slice(0, 1000), requestSignal);
       console.info('Voice timing (ms)', Math.round(recognized - started), Math.round(performance.now() - recognized),
         phrase.format, 'primary bytes', Math.round(phrase.audio.length * 0.75));
       return { text, prepared };
@@ -227,10 +287,14 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
     bytes = voiced = silence = 0;
     if (!phrase || signal.aborted) {
       early?.controller.abort();
+      decoder?.close();
+      decoder = null;
       return;
     }
     if (pending >= 3) {
       early?.controller.abort();
+      decoder?.close();
+      decoder = null;
       onWarning('Translation is catching up. Please repeat that phrase.');
       return;
     }
@@ -270,9 +334,8 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
         encoded.set(frame, packet);
       }
       // Measure pauses in PCM samples. Network jitter must not split a sentence.
-      let energy = 0;
-      for (let i = 0; i < frame.length; i += 2) energy += frame.readInt16LE(i) ** 2;
-      if (energy > 180 ** 2 * frame.length / 2) {
+      const speech = !quietFrame(frame, 180);
+      if (speech) {
         // A mid-sentence pause ended. Discard the partial result without speaking it.
         preview?.controller.abort();
         preview = null;
@@ -292,8 +355,9 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       }
       chunks.push(frame);
       bytes += frame.length;
+      if (speech) streamSpeech();
       clearTimeout(timer);
-      const pause = silence >= bytesPerSecond * (language === 'bn' ? 0.55 : 0.45);
+      const pause = silence >= bytesPerSecond * (preview?.confirmable ? 0.12 : language === 'bn' ? 0.55 : 0.45);
       const shortPause = bytes >= bytesPerSecond * 3.5 && silence >= bytesPerSecond * 0.2;
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
       else {
@@ -303,7 +367,8 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
             silence >= threshold * bytesPerSecond && voiced >= 0.4 * bytesPerSecond) {
           previewAttempts++;
           const early = new AbortController();
-          preview = { controller: early, task: recognize(samples(), AbortSignal.any([signal, early.signal])) };
+          preview = { controller: early };
+          preview.task = recognize(samples(), AbortSignal.any([signal, early.signal]), preview);
         }
         // Use the PCM pause above for normal delivery. A missing network packet
         // is not a sentence boundary. Bound memory for a stalled or muted sender.

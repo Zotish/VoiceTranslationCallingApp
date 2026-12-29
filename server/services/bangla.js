@@ -5,6 +5,8 @@ const spoken = new Map(Object.entries({
   'যামু': 'যাব', 'যাইতেছি': 'যাচ্ছি', 'যাইতাছি': 'যাচ্ছি', 'আসমু': 'আসব',
   'করমু': 'করব', 'করতেছি': 'করছি', 'করতাছি': 'করছি', 'দিমু': 'দেব',
   'পাঠামু': 'পাঠাব', 'দেখমু': 'দেখব', 'নিমু': 'নেব', 'হইছে': 'হয়েছে',
+  'তোমাগো': 'তোমাদের', 'কইছি': 'বলেছি', 'আইছি': 'এসেছি',
+  'ফিরমু': 'ফিরব', 'লাগব': 'লাগবে', 'হইবো': 'হবে', 'আছস': 'আছো',
   'কইরেন': 'করবেন', 'কইরো': 'করো', 'কইরা': 'করে', 'লাগবো': 'লাগবে',
   'পারতেছি': 'পারছি', 'হইব': 'হবে', 'পাইছি': 'পেয়েছি', 'কেমনডা': 'কেমন',
   'করবেননা': 'করবেন না', 'করিওনা': 'করিও না',
@@ -31,7 +33,7 @@ function validEnglish(source, english) {
     if (/\b(?:corona|covid)\b/i.test(english)) return false;
   }
   // A reversed instruction is worse than asking for a repeat. Check both providers.
-  const negative = /(?:^|\s)(?:না|নাই|নেই|নয়|নয়|কখনোই না|করিনি|হয়নি|হয়নি|যাবেনা|করবনা|korona|korben na)(?=$|[\s।?!.,])/iu;
+  const negative = /(?:^|\s)(?:না|নাই|নেই|নয়|নয়|কখনোই না|করিনি|হয়নি|হয়নি|যাবেনা|করবনা|পাইনি|পারিনি|যাইনি|দিইনি|korona|korben na)(?=$|[\s।?!.,])/iu;
   if (negative.test(source) && !/(?:\b(?:not|no|never|cannot|neither|nor|nothing|nobody|nowhere|without|avoid|unable)\b|n['’]t\b)/i.test(english)) return false;
   const digits = value => value.replace(/[০-৯]/g, d => String(d.charCodeAt(0) - 0x09e6))
     .replace(/(?<=\d),(?=\d{3}\b)/g, '').match(/\d+(?:\.\d+)?/g) || [];
@@ -46,6 +48,8 @@ function validEnglish(source, english) {
 }
 
 function needsReview(source, english) {
+  if (/[০-৯0-9]/u.test(source) || /\d/.test(english) ||
+      /\b(?:invoice|payment|cancel|transfer|amount|visa|account|deadline|address|loan)\b/i.test(english)) return true;
   // A capitalized destination or payee may be a transliteration, or an ASR
   // error. A spelling already present in the input needs no second approval.
   const names = /\b(?:to|from|near|for|at|in|via|with|towards|visit|contact|call|meet|ask|tell|reach)\s+([A-Z][a-zA-Z'-]+)/g;

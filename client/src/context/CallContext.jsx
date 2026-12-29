@@ -63,6 +63,7 @@ export function CallProvider({ children }) {
   const receive = useCallback((session, caption) => {
     if (current.current !== session) return;
     const peer = session.peerCall;
+    if (!caption.yours) clearTimeout(session.voiceWarningTimer);
     if (caption.yours && session.sharing) updateView(peer.id, { captionMessage: '' });
     if (!caption.yours && caption.translated) {
       session.output ??= voiceOutput(
@@ -74,6 +75,9 @@ export function CallProvider({ children }) {
       session.output.enqueue(caption);
     } else if (!caption.yours && caption.source !== caption.target) {
       updateView(peer.id, { voiceError: 'Could not translate that phrase. Ask the speaker to repeat it.', canRetry: false });
+      session.voiceWarningTimer = setTimeout(() => {
+        if (current.current === session && !session.lastTranslation) updateView(peer.id, { voiceError: '' });
+      }, 4500);
       session.lastTranslation = null;
     }
     const sequence = ++session.sequence;
@@ -86,6 +90,7 @@ export function CallProvider({ children }) {
     current.current = null;
     const { peerCall, socket: connection } = session;
     session.cancelProbe?.();
+    clearTimeout(session.voiceWarningTimer);
     stopCaptions(session, '', false);
     session.output?.close();
     session.lastTranslation = null;
@@ -389,18 +394,18 @@ export function CallProvider({ children }) {
       'call-reoffer': dispatch((peer, data) => peer.receiveRestart(data)),
       'call-reanswer': dispatch((peer, data) => peer.receiveRestartAnswer(data)),
       'caption-text': dispatch((peer, caption, session) => receive(session, caption)),
-      'caption-review': ({ id, sequence, text }, reply) => {
+      'caption-review': ({ id, sequence, original, text }, reply) => {
         const session = current.current;
         if (typeof reply !== 'function') return;
         if (!session?.sharing || session.peerCall.id !== id || session.local ||
             !session.peerCall.stream?.getAudioTracks()[0]?.enabled) return reply(false);
         session.review = { sequence, reply };
-        updateView(id, { review: text });
+        updateView(id, { review: text, reviewSource: original || null });
       },
       'review-expired': dispatch((peer, { sequence }, session) => {
         if (session.review?.sequence !== sequence) return;
         session.review = null;
-        updateView(peer.id, { review: null });
+        updateView(peer.id, { review: null, reviewSource: null });
       }),
       'caption-use-pcm': dispatch((peer, data, session) => session.capture?.usePcm()),
       'caption-warning': dispatch((peer, { message }, session) => {

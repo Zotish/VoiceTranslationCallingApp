@@ -77,6 +77,8 @@ test('local Bangla asks for confirmation on names and amounts and blocks reverse
   expect(checkBanglaPhrase('ক্লায়েন্টকে ফাইল পাঠাবো', 'I will send the file to the client.')).toBe('review');
   expect(checkBanglaPhrase('মিটিংটা ক্যানসেল করো না', 'Cancel the meeting.')).toBe('repeat');
   expect(checkBanglaPhrase('কালকে সকালে মৃত আছে', 'There is a death tomorrow morning.')).toBe('repeat');
+  expect(checkBanglaPhrase('কালকে সকালে মৃত আছে', 'There is a meeting tomorrow morning.')).toBe('review');
+  expect(checkBanglaPhrase('ফাইল গাছ পাতা বোনা', 'Weave leaves.')).toBe('repeat');
   expect(checkBanglaPhrase('আমি যাব', 'I will go to London.')).toBe('review');
   expect(checkBanglaPhrase('তুমি কেমন আছো', 'How are you?')).toBe('send');
 });

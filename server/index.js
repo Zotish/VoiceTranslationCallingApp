@@ -16,6 +16,7 @@ const { turnConfig } = require('./services/ice');
 const { createPush } = require('./services/push');
 const cloudflare = require('./services/cloudflare');
 const { startLiveSpeech } = require('./services/liveSpeech');
+const { createBanglaWorker } = require('./services/banglaWorker');
 const freeMvp = process.env.FREE_MVP === 'true';
 
 const localOrigins = [3000, 3001, 4173].flatMap(port =>
@@ -137,12 +138,19 @@ function createServer({ transcribe, translate, captionsEnabled, push = createPus
     return res.status(500).json({ error: 'Something went wrong' });
   });
 
-  const shutdownCalls = configureSignaling(io, {
-    transcribe: transcribe ?? (freeMvp ? startLiveSpeech : openSpeechStream),
+  const worker = !transcribe && freeMvp && captions && process.env.BN_STREAMING !== 'false'
+    ? createBanglaWorker() : null;
+  if (worker) server.once('listening', () => worker.start());
+  const handleSpeech = options => startLiveSpeech({
+    ...options, fastSpeech: options.language === 'bn' && options.target === 'en' &&
+      options.sampleRate === 16000 && process.env.STREAM_SPEECH !== 'false' ? worker : null
+  });
+  const shutdown = configureSignaling(io, {
+    transcribe: transcribe ?? (freeMvp ? handleSpeech : openSpeechStream),
     translate: translate ?? (freeMvp ? cloudflare.translate : translateText),
     captions, push
   });
-  return { server, io, shutdownCalls };
+  return { server, io, shutdownCalls: async () => { worker?.stop(); await shutdown(); } };
 }
 
 async function main() {

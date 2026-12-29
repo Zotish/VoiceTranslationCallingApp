@@ -22,6 +22,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.13.6",
     "opusscript": "^0.1.1",
+    "sherpa-onnx-node": "1.12.31",
     "socket.io": "^4.7.5",
     "ws": "^8.23.0"
   },
@@ -30,6 +31,14 @@
     "socket.io-client": "^4.8.3"
   },
   "overrides": {
+    "sherpa-onnx-node": {
+      "sherpa-onnx-linux-x64": "1.12.31",
+      "sherpa-onnx-linux-arm64": "1.12.31",
+      "sherpa-onnx-darwin-arm64": "1.12.31",
+      "sherpa-onnx-darwin-x64": "1.12.31",
+      "sherpa-onnx-win-x64": "1.12.31",
+      "sherpa-onnx-win-ia32": "1.12.31"
+    },
     "mongodb-memory-server-core": {
       "mongodb": "7.9.1"
     },

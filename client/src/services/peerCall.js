@@ -83,7 +83,9 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     if (!backupEnabled || backupTimer || usingBackup || closed) return;
     backupTimer = window.setTimeout(() => {
       backupTimer = null;
-      if (!closed && !connected() && keys && socket.connected) socket.emit('backup-request', { id });
+      if (closed || connected()) return;
+      if (keys && socket.connected) socket.emit('backup-request', { id });
+      else requestBackup(750);
     }, delay);
   }
 
@@ -272,7 +274,7 @@ export function createPeerCall({ id, outgoing, socket, onState, onTrack, onPeer,
     if (connected()) linkStateChanged();
     else {
       onState('connecting');
-      requestBackup(5500);
+      requestBackup(3200);
       scheduleRecovery(7000);
     }
   }

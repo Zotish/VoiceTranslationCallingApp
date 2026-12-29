@@ -2,7 +2,24 @@
 
 VoiceTranslate supports one-to-one voice calls and optional spoken translations. WebRTC carries the original microphone audio. The Android on-device mode uses Google Translate through [ML Kit](https://developers.google.com/ml-kit/language/translation) for Bangla and English. See [Cloud Translation](https://cloud.google.com/translate) for Google's translation services.
 
-## On-device Bangla streaming (Android 1.8.2 beta)
+## Online Bangla streaming (1.8.3)
+
+In free MVP mode, 16 kHz online Bangla-to-English calls can use a single
+isolated Node child to recognize speech as it arrives. It shares the Android
+subword vocabulary and model. Keep the repository root as the deployment
+context so the worker can read the vocabulary. Install the platform-specific
+optional npm dependency. Set BN_STREAMING=false to use the original provider path.
+
+The child admits two concurrent utterances. Unsupported language pairs, a busy
+worker, unrecognized sentence structures and slow results use the cloud provider
+path. The direct grammar covers only selected questions, feedback and everyday
+or business phrases. A complete question can be committed after 120 ms of PCM
+silence; this is not an end-to-end latency promise. New speech invalidates a
+preview. Inferred events, commands and transactions require speaker approval.
+Review the proposed English text and discard it if the source was misunderstood.
+Online speech still requires consent and counts against the existing quota.
+
+## On-device Bangla streaming (Android 1.8.3 beta)
 
 The signed Android phone build supports arm64-v8a and armeabi-v7a. This APK does
 not target x86 or x86_64. Both participants should update. During setup select
@@ -199,7 +216,7 @@ Run `npm test` in each package. The server integration test runs with temporary 
 
 Both clients must be upgraded. Direct WebRTC remains preferred. With no TURN account,
 the app can switch to an audio-only WebSocket backup over the existing service after
-5.5 seconds without an initial connection, or a sustained media disconnect. This is
+3.2 seconds without an initial connection, or a sustained media disconnect. This is
 not a TURN server. It requires a working signaling connection and Web Crypto on both
 devices. A successful switch lasts until hangup. On-device translation needs the
 WebRTC data channel. If it drops, original audio remains gated until explicitly enabled.

@@ -449,6 +449,7 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
         caption.stream = await transcribe({
           prepareTranslation,
           language: source,
+          target,
           topic,
           sampleRate,
           onWarning(message) {
@@ -483,13 +484,13 @@ function configureSignaling(io, { transcribe, translate, captions, push }) {
             }
             const base = { id, sequence, speaker: me.profile.name, source, target };
             socket.emit('caption-text', { ...base, yours: true, text: original, translated: false });
-            if (translated && source === 'bn' && target === 'en' && needsReview(original, text)) {
+            if (translated && source === 'bn' && target === 'en' && (prepared?.review || needsReview(original, text))) {
               if (review !== true) {
                 socket.emit('caption-warning', { id, message: 'Please repeat the name or update the app to check it.' });
                 return;
               }
               caption.review = sequence;
-              socket.timeout(12000).emit('caption-review', { id, sequence, text }, (error, approved) => {
+              socket.timeout(12000).emit('caption-review', { id, sequence, original, text }, (error, approved) => {
                 if (me.caption !== caption || caption.review !== sequence) return;
                 caption.review = null;
                 socket.emit('review-expired', { id, sequence });
