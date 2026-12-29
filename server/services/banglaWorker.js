@@ -82,7 +82,7 @@ function createBanglaWorker() {
       finish() {
         if (streams.has(id)) {
           send('end');
-          timeout = setTimeout(() => this.close(), 850);
+          timeout = setTimeout(() => this.close(), 1750);
         }
         return result;
       },

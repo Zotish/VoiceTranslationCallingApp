@@ -27,7 +27,8 @@ const clock = (when, number) => {
 };
 
 function conversation(raw) {
-  const text = normalizeBangla(raw).replace(/[।.!?]+$/u, '').replace(/\s+/g, ' ').toLowerCase();
+  const text = normalizeBangla(raw).replace(/[।.!?,]+$/u, '').replace(/\s+/g, ' ').toLowerCase()
+    .replace(/(?:কেন্শেল|কানশেল|কেনশেল|ক্যানশেল|ক্যন্সেল),? (?:কোরোনা|করোনা)$/u, 'cancel করো না');
   const result = (english, review = false) => ({ text: english, translated: true, review });
   let m = text.match(/^(?:(?:তুমি|আপনি|আপনে|তুই) )?(?:কি )?(আমাকে|আমাদের|তাকে) (শুনতে|দেখতে) (?:পাচ্ছ|পাচ্ছো|পাচ্ছেন|পারছ|পারছেন|পাইতেছ|পাইতেছেন|পারতেছ|পারতেছেন|পাতছো|পাত্ছো|পাচছো|পাতছ)$/u);
   if (m) return result('Can you ' + (m[2] === 'শুনতে' ? 'hear' : 'see') + ' ' +
@@ -60,7 +61,7 @@ function conversation(raw) {
   }
   m = text.match(/^(?:(আজকের|আগামীকালের) )?(\S+?)(?: ?টা|টি)? (\S+) (?:করো|কোরো|করবেন|করুন)( না)?$/u);
   if (m && actions.has(m[3])) {
-    const noun = events.get(m[2]) || (/^(?:মৃদুতা|মিটিন|মৃদুনা)$/.test(m[2]) ? 'meeting' : null);
+    const noun = events.get(m[2]) || (/^(?:মৃদুতা|মিটিন|মৃদুনা|মিটু|মিটুতা)$/.test(m[2]) ? 'meeting' : null);
     if (noun) return result('Please ' + (m[4] ? 'do not ' : '') + actions.get(m[3]) + ' ' +
       (!m[1] ? 'the' : m[1] === 'আজকের' ? "today's" : "tomorrow's") + ' ' + noun + '.', true);
   }

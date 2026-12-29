@@ -18,6 +18,9 @@ test('conversation slots preserve roles, time, polarity and regional inflections
   const examples = [
     ['আপনি কি আমারে শুনতে পাচ্ছেন', 'Can you hear me?', false],
     ['তুমিকি আমাকে শুন্তে পাতছো।', 'Can you hear me?', false],
+    ['তুমি কি আমা কি শুন্তে পাতছো।', 'Can you hear me?', false],
+    ['আজকের মিটুটা কেন্শেল, কোরোনা,', "Please do not cancel today's meeting.", true],
+    ['আমিকাল কে আফিসে জামো', 'I will go to the office tomorrow.', false],
     ['আমি কাল কে আফিসে জামু।', 'I will go to the office tomorrow.', false],
     ['তুমি কি আমাদের দেখতে পাচ্ছ', 'Can you see us?', false],
     ['আজকে তুমার দিন কেমন গেল?', 'How was your day today?', false],
@@ -75,12 +78,33 @@ test('a second mid-phrase pause does not disable the final recognizer', async t 
   }; } };
   const stream = openStream({ language: 'bn', sampleRate: 16000, fastSpeech,
     onText: (_, signal, result) => heard.push(result), onError: assert.fail });
-  for (const n of [2, 4, 16]) {
+  for (const n of [3, 4, 16]) {
     for (let i = 0; i < 13; i++) stream.write(Buffer.alloc(1280, 9));
     for (let i = 0; i < n; i++) stream.write(Buffer.alloc(1280));
   }
   await tick();
   assert.deepEqual(heard, [{ text: 'I will go home tomorrow.', translated: true, review: false }]);
+  stream.close();
+});
+
+test('a delayed local result can still win after the fallback starts without duplicate speech', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let finish;
+  const result = new Promise(resolve => { finish = resolve; });
+  const fetch = t.mock.method(global, 'fetch', async (_, { signal }) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })));
+  const heard = [];
+  const stream = openStream({ language: 'bn', sampleRate: 16000,
+    fastSpeech: { create: () => ({ write() {}, close() {}, finish: () => result }) },
+    onText: (_, signal, prepared) => heard.push(prepared.text), onError: assert.fail });
+  for (let i = 0; i < 30; i++) stream.write(Buffer.alloc(1280, i < 14 ? 10 : 0));
+  t.mock.timers.tick(450);
+  await tick();
+  assert.equal(fetch.mock.callCount(), 1);
+  finish('আমি বাসায় যামু');
+  await tick();
+  assert.ok(fetch.mock.calls[0].arguments[1].signal.aborted);
+  assert.deepEqual(heard, ['I will go home.']);
   stream.close();
 });
 

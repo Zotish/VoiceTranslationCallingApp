@@ -210,30 +210,35 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
     const local = decoder;
     decoder = null;
     if (!local) return recognizeCloud(phrase, requestSignal);
-    const cancel = () => local.close();
-    requestSignal.addEventListener('abort', cancel, { once: true });
-    const limit = setTimeout(cancel, 400);
-    return local.finish().then(text => {
-      if (requestSignal.aborted) return {};
+    const primary = async attempt => {
+      const cancel = () => local.close();
+      attempt.addEventListener('abort', cancel, { once: true });
+      let text;
+      try { text = await local.finish(); }
+      finally { attempt.removeEventListener('abort', cancel); }
+      attempt.throwIfAborted();
       const prepared = text && conversation(text);
-      if (prepared) {
-        // Only early-commit complete questions. Allow time for a trailing
-        // negative, correction or qualifier on commands and commitments.
-        if (early && !prepared.review) {
-          // Longer pauses inside perception questions can precede a final
-          // qualifier, so never speak those on the first short gap.
-          early.pause = prepared.text.startsWith('How ') ? 0.12 :
-            prepared.text.endsWith('?') ? 0.24 : 0.36;
-          if (preview === early && silence >= bytesPerSecond * early.pause) flush();
-        }
-        console.info('Bengali streaming intent', prepared.review ? 'review' : 'direct');
-        return { text, prepared };
+      if (!prepared) throw new Error('Open-ended phrase');
+      return { text, prepared, local: true };
+    };
+    const backup = async attempt => {
+      const outcome = await recognizeCloud(phrase, attempt);
+      if (outcome.error) throw outcome.error;
+      return outcome;
+    };
+    // Let a CPU-throttled decoder finish even while the provider is in flight.
+    // Only the winner can reach the ordered delivery queue.
+    return withBackup(requestSignal, 225, primary, backup).then(outcome => {
+      if (requestSignal.aborted) return {};
+      const { prepared } = outcome;
+      if (outcome.local && early && !prepared.review) {
+        early.pause = prepared.text.startsWith('How ') ? 0.12 :
+          prepared.text.endsWith('?') ? 0.24 : 0.36;
+        if (preview === early && silence >= bytesPerSecond * early.pause) flush();
       }
-      return recognizeCloud(phrase, requestSignal);
-    }).catch(error => ({ error })).finally(() => {
-      clearTimeout(limit);
-      requestSignal.removeEventListener('abort', cancel);
-    });
+      if (outcome.local) console.info('Bengali streaming intent', prepared.review ? 'review' : 'direct');
+      return outcome;
+    }).catch(error => ({ error }));
   }
 
   function recognizeCloud(phrase, requestSignal) {
@@ -365,7 +370,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
       else {
         // After a false start allow one more preview with a longer pause threshold.
-        const threshold = previewAttempts === 0 ? 0.08 : 0.16;
+        const threshold = previewAttempts === 0 ? (decoder ? 0.12 : 0.08) : 0.16;
         if (!preview && previewAttempts < 2 && pending < 3 &&
             silence >= threshold * bytesPerSecond && voiced >= 0.4 * bytesPerSecond) {
           previewAttempts++;

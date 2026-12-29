@@ -16,14 +16,16 @@ const spoken = new Map(Object.entries({
 
 function normalizeBangla(text) {
   return text.normalize().trim()
+    .replace(/^আমি(আজ|কাল|আগামীকাল)(?=কে|\s)/u, 'আমি $1')
     .replace(/^(তুমি|আপনি|তুই)কি(?=\s)/u, '$1 কি')
     .replace(/^(আজ|কাল) কে (?=(?:সকাল|শোকাল|দুপুর|বিকেল|রাত))/u, '$1কে ')
     .replace(/(^|\s)(?:শোকালে)(?=\s)/gu, '$1সকালে')
-    .replace(/(^|\s)আমা কে (?=শু|দেখ)/gu, '$1আমাকে ')
+    .replace(/(^|\s)আমা (?:কে|কি) (?=শু|দেখ)/gu, '$1আমাকে ')
     .replace(/(^|\s)শুন্তে(?=\s)/gu, '$1শুনতে')
     .replace(/(^|\s)আফিসে(?=\s)/gu, '$1অফিসে')
     .replace(/^আমি কাল কে /u, 'আমি কালকে ')
     .replace(/(^|\s)জামু(?=[।.?!]*$)/u, '$1যামু')
+    .replace(/(অফিসে|বাসায়|বাড়িতে|স্কুলে) জামো(?=[।.?!]*$)/u, '$1 যাব')
     .replace(/(^|\s)(cancel|send|pay|call|book|confirm|change|delete|share|check|ক্যানসেল|ক্যান্সেল|কনফার্ম|চেক|সেন্ড|দেরি|ভুল|বাতিল|ফোন|কল|বুক|অপেক্ষা|পেমেন্ট|পরিবর্তন)[,،]?\s+কো?রোনা(?=[\p{P}\s]*$)/iu, '$1$2 কোরো না')
     .replace(/[\p{Script=Bengali}\u200c\u200d]+/gu, word => spoken.get(word) ?? word);
 }
@@ -36,6 +38,12 @@ function ambiguousCommand(source) {
 
 function validEnglish(source, english) {
   if (ambiguousCommand(source)) return false;
+  if (/(?:^|\s)(?:কালকে|আগামীকাল|আগামিকাল|কাল)(?=\s|$)/u.test(source) &&
+      /\btoday\b/i.test(english) && !/(?:^|\s)আজ(?:কে)?(?:\s|$)/u.test(source)) return false;
+  if (/(?:^|\s)(?:কাল|কালকে|আগামীকাল|আগামিকাল)(?:\s|$)/u.test(source) &&
+      /\s(?:যাবো?|আসবো?|করবো?|পাঠাবো?|ফিরবো?)(?:\s|[।?!.,]|$)/u.test(source) &&
+      !/\btomorrow\b/i.test(english)) return false;
+  if (/শুনতে\s+(?:পা|পাই)/u.test(source) && /\blistening to\b/i.test(english)) return false;
   if (/(?:^|[\s\p{P}])(?:কোরো|করো|করবেন|করিও|করিস|koro|korben)\s+(?:না|na)(?=$|[\s\p{P}])/iu.test(source)) {
     if (!/\b(?:do not|don['’]t|never|must not|should not|shouldn['’]t|avoid)\b/i.test(english)) return false;
     if (/\b(?:corona|covid)\b/i.test(english)) return false;
