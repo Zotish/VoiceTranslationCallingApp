@@ -29,7 +29,7 @@ const clock = (when, number) => {
 function conversation(raw) {
   const text = normalizeBangla(raw).replace(/[।.!?]+$/u, '').replace(/\s+/g, ' ').toLowerCase();
   const result = (english, review = false) => ({ text: english, translated: true, review });
-  let m = text.match(/^(?:(?:তুমি|আপনি|আপনে|তুই) )?(?:কি )?(আমাকে|আমাদের|তাকে) (শুনতে|দেখতে) (?:পাচ্ছ|পাচ্ছো|পাচ্ছেন|পারছ|পারছেন|পাইতেছ|পাইতেছেন|পারতেছ|পারতেছেন)$/u);
+  let m = text.match(/^(?:(?:তুমি|আপনি|আপনে|তুই) )?(?:কি )?(আমাকে|আমাদের|তাকে) (শুনতে|দেখতে) (?:পাচ্ছ|পাচ্ছো|পাচ্ছেন|পারছ|পারছেন|পাইতেছ|পাইতেছেন|পারতেছ|পারতেছেন|পাতছো|পাত্ছো|পাচছো|পাতছ)$/u);
   if (m) return result('Can you ' + (m[2] === 'শুনতে' ? 'hear' : 'see') + ' ' +
     ({ আমাকে:'me', আমাদের:'us', তাকে:'them' })[m[1]] + '?');
   m = text.match(/^(?:তুমি|আপনি|আপনে) কেমন (?:আছ|আছো|আছেন|আছিস)$/u);
@@ -38,7 +38,7 @@ function conversation(raw) {
   if (m) return result('How was your ' + ({দিন:'day',মিটিং:'meeting',meeting:'meeting',কাজ:'work',ক্লাস:'class'})[m[2]] +
     (m[1] === 'গতকাল' ? ' yesterday?' : ' today?'));
   if (/\?$/.test(raw.trim())) return null;
-  m = text.match(/^(আজ|আজকে|কাল|কালকে|আগামীকাল) (সকালে?|দুপুরে?|বিকেলে?|রাতে?)(?: (\S+?)টা(?:য়)?)? (meeting|কল|কনফারেন্স|মৃত|মৃতু|মৃত্যুন) আছে$/u);
+  m = text.match(/^(আজ|আজকে|কাল|কালকে|আগামীকাল) (সকালে?|দুপুরে?|বিকেলে?|রাতে?)(?: (\S+?)টা(?:য়)?)? (meeting|কল|কনফারেন্স|মৃত|মৃতু|মৃত্যুন|মিতুন) আছে$/u);
   if (m) {
     const time = m[3] ? clock(m[2], m[3]) : null;
     if (m[3] && !time) return null;
@@ -64,7 +64,13 @@ function conversation(raw) {
     if (noun) return result('Please ' + (m[4] ? 'do not ' : '') + actions.get(m[3]) + ' ' +
       (!m[1] ? 'the' : m[1] === 'আজকের' ? "today's" : "tomorrow's") + ' ' + noun + '.', true);
   }
-  m = text.match(/^আমি (?:(আজ|আজকে|কাল|কালকে|আগামীকাল) )?(?:(সকালে?|দুপুরে?|বিকেলে?|রাতে?) (\S+?)টা(?:য়)? )?(?:(client কে|\S+কে|(?:ক্লাজেন|লাজেন) (?:ত্বকে|তোকে)) )?(\S+?)(?:টা|টি)? পাঠাবো?( না)?$/u);
+  // Use phonetic business vocabulary only within an entire delivery clause.
+  // The original ASR remains visible alongside the proposed translation.
+  const delivery = text.replace(/(দুপুর|সকাল|বিকেল|রাত)(ে?) (\S+?)তাজ /u, '$1$2 $3টায় ')
+    .replace(/ (?:ক্লাজেন্টকে|লাজেন্টকে|লাজেন তকে|লাজেন ত্বকে|ক্লাজেন ত্বকে) /u, ' ক্লায়েন্টকে ')
+    .replace(/ (?:ইন্ভয়েশ|ইন ভাজেশ|ইনভোশ|ইনভোজেশ|ইনভোস্ট|ইনভোস) /u, ' invoice ')
+    .replace(/ পাথাবো?(?= না$|$)/u, ' পাঠাব');
+  m = delivery.match(/^আমি (?:(আজ|আজকে|কাল|কালকে|আগামীকাল) )?(?:(সকালে?|দুপুরে?|বিকেলে?|রাতে?) (\S+?)টা(?:য়)? )?(?:(client কে|\S+কে|(?:ক্লাজেন|লাজেন) (?:ত্বকে|তোকে)) )?(\S+?)(?:টা|টি)? পাঠাবো?( না)?$/u);
   if (m) {
     const at = m[2] && clock(m[2],m[3]);
     const receiver = people.get(m[4]) || (/^(?:ক্লাজেন|লাজেন) (?:ত্বকে|তোকে)$/.test(m[4]) ? 'the client' : null);
@@ -97,7 +103,7 @@ function englishConversation(raw) {
 
 function uncertain(text) {
   return /(?:মৃত(?:্যুন|ু)?|মৃদুতা|বাশাজ|মিটুতা|মিটুটা|লাজেন)(?=\s|[।?!.,]|$)/u.test(text) ||
-    /(?:ফাইল গাছ|অফিসের জাম|ত্বকে ইনভ|ইনভোজ|ইনভোস|মৃদু না ক্যানসেল)/u.test(text) ||
+    /(?:ফাইল গাছ|অফিসের জাম|ত্বকে ইনভ|ইনভোজ|ইনভোস|মৃদু না ক্যানসেল|মিতুন আছে)/u.test(text) ||
     /(?:ত্বকে|পাথাবো|ইন্ভয়েশ|ইনভোস্ট|ইনভোজেশ|কানশেল|কেন্শেল)/u.test(text);
 }
 

@@ -17,6 +17,8 @@ test('English feedback preserves negation, object, question and qualification', 
 test('conversation slots preserve roles, time, polarity and regional inflections', () => {
   const examples = [
     ['আপনি কি আমারে শুনতে পাচ্ছেন', 'Can you hear me?', false],
+    ['তুমিকি আমাকে শুন্তে পাতছো।', 'Can you hear me?', false],
+    ['আমি কাল কে আফিসে জামু।', 'I will go to the office tomorrow.', false],
     ['তুমি কি আমাদের দেখতে পাচ্ছ', 'Can you see us?', false],
     ['আজকে তুমার দিন কেমন গেল?', 'How was your day today?', false],
     ['আমি কালকে অফিসে যামু', 'I will go to the office tomorrow.', false],
@@ -25,6 +27,8 @@ test('conversation slots preserve roles, time, polarity and regional inflections
     ['আজকের মিটিংটা ক্যানসেল করো না', "Please do not cancel today's meeting.", true],
     ['অর্ডারটি কনফার্ম করবেন', 'Please confirm the order.', true],
     ['আমি কাল দুপুরে তিনটা লাজেন তোকে ইনভোস পাঠাব', 'I will send the invoice to the client tomorrow at 3 PM.', true],
+    ['আমি কাল দুপুর তিনতাজ লাজেন্টকে ইন্ভয়েশ পাথাবো।', 'I will send the invoice to the client tomorrow at 3 PM.', true],
+    ['কাল কে শোকালে মিতুন আছে।', 'There is a meeting tomorrow morning.', true],
     ['আমি আজ সকালে দশটায় তোমাকে ফাইলটা পাঠাবো না', 'I will not send the file to you today at 10 AM.', true],
     ['আমি আগামীকাল বিকেলে পাঁচটায় টিমকে রিপোর্ট পাঠামু', 'I will send the report to the team tomorrow at 5 PM.', true],
     ['কালকে সকালে মৃত আছে', 'There is a meeting tomorrow morning.', true]

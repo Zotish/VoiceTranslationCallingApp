@@ -219,9 +219,12 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       if (prepared) {
         // Only early-commit complete questions. Allow time for a trailing
         // negative, correction or qualifier on commands and commitments.
-        if (early && !prepared.review && prepared.text.endsWith('?')) {
-          early.confirmable = true;
-          if (preview === early && silence >= bytesPerSecond * 0.12) flush();
+        if (early && !prepared.review) {
+          // Longer pauses inside perception questions can precede a final
+          // qualifier, so never speak those on the first short gap.
+          early.pause = prepared.text.startsWith('How ') ? 0.12 :
+            prepared.text.endsWith('?') ? 0.24 : 0.36;
+          if (preview === early && silence >= bytesPerSecond * early.pause) flush();
         }
         console.info('Bengali streaming intent', prepared.review ? 'review' : 'direct');
         return { text, prepared };
@@ -357,7 +360,7 @@ function openStream({ language, sampleRate, onText, onError, onWarning = () => {
       bytes += frame.length;
       if (speech) streamSpeech();
       clearTimeout(timer);
-      const pause = silence >= bytesPerSecond * (preview?.confirmable ? 0.12 : language === 'bn' ? 0.55 : 0.45);
+      const pause = silence >= bytesPerSecond * (preview?.pause ?? (language === 'bn' ? 0.55 : 0.45));
       const shortPause = bytes >= bytesPerSecond * 3.5 && silence >= bytesPerSecond * 0.2;
       if (pause || shortPause || bytes >= bytesPerSecond * 9 || chunks.length >= 256) flush();
       else {

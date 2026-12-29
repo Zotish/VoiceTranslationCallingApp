@@ -16,6 +16,14 @@ const spoken = new Map(Object.entries({
 
 function normalizeBangla(text) {
   return text.normalize().trim()
+    .replace(/^(তুমি|আপনি|তুই)কি(?=\s)/u, '$1 কি')
+    .replace(/^(আজ|কাল) কে (?=(?:সকাল|শোকাল|দুপুর|বিকেল|রাত))/u, '$1কে ')
+    .replace(/(^|\s)(?:শোকালে)(?=\s)/gu, '$1সকালে')
+    .replace(/(^|\s)আমা কে (?=শু|দেখ)/gu, '$1আমাকে ')
+    .replace(/(^|\s)শুন্তে(?=\s)/gu, '$1শুনতে')
+    .replace(/(^|\s)আফিসে(?=\s)/gu, '$1অফিসে')
+    .replace(/^আমি কাল কে /u, 'আমি কালকে ')
+    .replace(/(^|\s)জামু(?=[।.?!]*$)/u, '$1যামু')
     .replace(/(^|\s)(cancel|send|pay|call|book|confirm|change|delete|share|check|ক্যানসেল|ক্যান্সেল|কনফার্ম|চেক|সেন্ড|দেরি|ভুল|বাতিল|ফোন|কল|বুক|অপেক্ষা|পেমেন্ট|পরিবর্তন)[,،]?\s+কো?রোনা(?=[\p{P}\s]*$)/iu, '$1$2 কোরো না')
     .replace(/[\p{Script=Bengali}\u200c\u200d]+/gu, word => spoken.get(word) ?? word);
 }
@@ -54,6 +62,9 @@ function needsReview(source, english) {
   // error. A spelling already present in the input needs no second approval.
   const names = /\b(?:to|from|near|for|at|in|via|with|towards|visit|contact|call|meet|ask|tell|reach)\s+([A-Z][a-zA-Z'-]+)/g;
   const known = new Set(source.toLowerCase().match(/[a-z'-]+/g));
+  const subject = english.match(/^([A-Z][a-z]+)(?: [A-Z][a-z]+)? (?:is|was|will|has|can|said|went|called|sent|received)\b/);
+  if (subject && !/^(?:This|It|That|He|She|There|Who|What|When|How|Where|Today|Tomorrow|Yesterday)$/.test(subject[1]) &&
+      !known.has(subject[1].toLowerCase())) return true;
   for (const [, name] of english.matchAll(names)) {
     if (!known.has(name.toLowerCase())) return true;
   }
